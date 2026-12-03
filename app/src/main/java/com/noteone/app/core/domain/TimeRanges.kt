@@ -15,6 +15,9 @@ import java.time.temporal.TemporalAdjusters
  * 汇总页的时间范围预设。
  *
  * 全部按**自然周期**计算（依据 `docs/开发规范.md` §9.1），周首日固定为周一。
+ *
+ * [Last7Days] / [Last30Days] 是**滚动窗口**（含今天往前数 7 / 30 天），
+ * 与自然周期不同——它们存在的理由就是「不受月界干扰地看最近这段」。
  */
 sealed interface TimeRange {
 
@@ -22,7 +25,11 @@ sealed interface TimeRange {
 
     data object ThisMonth : TimeRange
 
-    data object Last3Months : TimeRange
+    /** 含今天在内的最近 7 个自然日。 */
+    data object Last7Days : TimeRange
+
+    /** 含今天在内的最近 30 个自然日。 */
+    data object Last30Days : TimeRange
 
     data object ThisYear : TimeRange
 
@@ -39,6 +46,9 @@ sealed interface TimeRange {
  * 9 月 2 日点「本月」= `2026-09-01 00:00:00.000` → `2026-09-02 23:59:59.999`，
  * 只包含 9 月 1 日和 9 月 2 日，**不是近 30 天**，也不包含 9 月 3–30 日的空数据。
  *
+ * 「最近 7 天 / 最近 30 天」是明确的滚动窗口：起始日 = 今天 − (N−1) 天，
+ * 所以 9 月 2 日点「最近 7 天」= `8 月 27 日` → `9 月 2 日`，正好 7 个自然日。
+ *
  * **唯一的例外是 `Custom`**：它的结束时间用用户选定的结束日，不受「今天」限制，
  * 所以允许把范围选到未来（此时日均支出的分母由 `elapsedDaysOf` 截到今天）。
  *
@@ -49,6 +59,10 @@ object TimeRanges {
 
     /** 周首日固定周一。 */
     val FirstDayOfWeek: DayOfWeek = DayOfWeek.MONDAY
+
+    /** 「最近 7 天 / 最近 30 天」的窗口长度。 */
+    const val LAST_7_DAYS = 7
+    const val LAST_30_DAYS = 30
 
     fun resolve(
         range: TimeRange,
@@ -84,11 +98,10 @@ object TimeRanges {
                 startOfDay(lastMonthEnd.withDayOfMonth(1), zone)..endOfDay(lastMonthEnd, zone)
             }
 
-            TimeRange.Last3Months -> {
-                val firstOfMonth = today.withDayOfMonth(1)
-                val previousStart = firstOfMonth.minusMonths(3)
-                startOfDay(previousStart, zone)..endOfDay(firstOfMonth.minusDays(1), zone)
-            }
+            // 滚动窗口的上一个等长窗口：紧挨着的 N 天
+            TimeRange.Last7Days -> previousWindow(LAST_7_DAYS.toLong(), today, zone)
+
+            TimeRange.Last30Days -> previousWindow(LAST_30_DAYS.toLong(), today, zone)
 
             TimeRange.ThisYear -> {
                 val firstOfYear = today.withDayOfYear(1)
@@ -131,7 +144,8 @@ object TimeRanges {
     private fun startDateOf(range: TimeRange, today: LocalDate): LocalDate = when (range) {
         TimeRange.ThisWeek -> mondayOf(today)
         TimeRange.ThisMonth -> today.withDayOfMonth(1)
-        TimeRange.Last3Months -> today.withDayOfMonth(1).minusMonths(2)
+        TimeRange.Last7Days -> today.minusDays(LAST_7_DAYS - 1L)
+        TimeRange.Last30Days -> today.minusDays(LAST_30_DAYS - 1L)
         TimeRange.ThisYear -> today.withDayOfYear(1)
         is TimeRange.Custom -> minOf(range.start, range.end)
     }
@@ -139,12 +153,19 @@ object TimeRanges {
     /**
      * 结束日。
      *
-     * 四个预设都是**今天**（规范 §9.1 的关键规则）；
+     * 所有预设都是**今天**（规范 §9.1 的关键规则）；
      * 自定义范围用**用户选定的结束日**，不受今天影响——所以用户可以把范围选到未来。
      */
     private fun endDateOf(range: TimeRange, today: LocalDate): LocalDate = when (range) {
         is TimeRange.Custom -> maxOf(range.start, range.end)
         else -> today
+    }
+
+    /** 紧挨着「到今天为止的 length 天窗口」之前的那 length 天。 */
+    private fun previousWindow(length: Long, today: LocalDate, zone: ZoneId): LongRange {
+        val end = today.minusDays(length)
+        val start = end.minusDays(length - 1)
+        return startOfDay(start, zone)..endOfDay(end, zone)
     }
 
     /** 本周一（今天是周一时返回今天本身）。 */

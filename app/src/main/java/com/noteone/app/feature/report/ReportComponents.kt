@@ -12,6 +12,7 @@ import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +28,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,8 +40,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -52,11 +60,13 @@ import com.noteone.app.core.design.SemanticColor
 import com.noteone.app.core.design.SemanticKeys
 import com.noteone.app.core.design.Space
 import com.noteone.app.core.design.component.CategoryChip
+import com.noteone.app.core.design.component.ActionChip
 import com.noteone.app.core.design.component.MoneySign
 import com.noteone.app.core.design.component.MoneyText
 import com.noteone.app.core.design.component.SectionHeader
 import com.noteone.app.core.design.component.SelectionChip
 import com.noteone.app.core.design.component.TextButtonSmall
+import com.noteone.app.core.design.icon.AppIcons
 
 /** 三卡与统计卡片的固定尺寸（规范 §5.3：8dp 圆角、12dp 内边距）。 */
 private val StatCardRadius = 8.dp
@@ -97,7 +107,10 @@ internal fun ReportHeader(onExport: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 /**
- * 时间范围 chip 行（规范 §5.3）：`本周 / 本月 / 近 3 月 / 今年 / 自定义`，横滑。
+ * 时间范围 chip 行（规范 §5.3）：`本周 / 最近 7 天 / 本月 / 最近 30 天 / 今年 / 自定义`，横滑。
+ *
+ * **显示哪几项由用户决定**（[presets] 来自 `ReportUiState.visiblePresets`），
+ * 行尾固定一个「筛选」入口用来改这份选择。
  *
  * 用 [SelectionChip]（墨底白字）——**不要给时间范围 chip 套语义色**，
  * 语义色是分类的专属语言。
@@ -108,14 +121,16 @@ internal fun ReportHeader(onExport: () -> Unit, modifier: Modifier = Modifier) {
 internal fun ReportPresetRow(
     preset: ReportPreset,
     customRangeLabel: String,
+    presets: List<ReportPreset>,
     onSelect: (ReportPreset) -> Unit,
+    onCustomize: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(Space.S),
     ) {
-        items(ReportPreset.entries.toList(), key = { it.name }) { item ->
+        items(presets, key = { it.name }) { item ->
             SelectionChip(
                 label = if (item == ReportPreset.Custom) {
                     customRangeLabel.ifEmpty { stringResource(R.string.report_range_custom) }
@@ -126,6 +141,14 @@ internal fun ReportPresetRow(
                 onClick = { onSelect(item) },
             )
         }
+        // 动作 chip 放在最后：静态项在上、动作项在下，行首 key 永远稳定（见 LazyListAlignment）
+        item(key = "preset_customize") {
+            ActionChip(
+                label = stringResource(R.string.report_customize_action),
+                iconRes = AppIcons.Sliders,
+                onClick = onCustomize,
+            )
+        }
     }
 }
 
@@ -134,6 +157,7 @@ internal fun ReportPresetRow(
  *
  * - 选中任一分类后「全部」自动取消（即 `selectedIds` 非空）
  * - 点「全部」清空所有选择
+ * - **显示哪些分类也由用户决定**（[categories] 由 ViewModel 按偏好过滤好）
  */
 @Composable
 internal fun ReportCategoryFilterRow(
@@ -141,6 +165,7 @@ internal fun ReportCategoryFilterRow(
     selectedIds: Set<Long>,
     onSelectAll: () -> Unit,
     onToggle: (Long) -> Unit,
+    onCustomize: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyRow(
@@ -160,6 +185,13 @@ internal fun ReportCategoryFilterRow(
                 colorKey = category.colorKey,
                 selected = category.id in selectedIds,
                 onClick = { onToggle(category.id) },
+            )
+        }
+        item(key = "category_customize") {
+            ActionChip(
+                label = stringResource(R.string.report_customize_action),
+                iconRes = AppIcons.Sliders,
+                onClick = onCustomize,
             )
         }
     }
@@ -396,6 +428,17 @@ private fun RankingBar(
  * - 柱色 `Ink`、4dp 圆角、间距 8dp（柱太多时自动收窄，保证柱宽 ≥ 1dp）
  * - **无坐标轴、无网格线**，只在底部两端标注起止日期
  * - 周期未结束不补零到周期末尾：逐桶铺满 `range` 自然就只画到今天
+ *
+ * ## 点选某根柱子
+ *
+ * 点一下柱子 → 其余柱子褪成 `Line`、被点的那根保持 `Ink`，同时页面弹出一个底部弹层
+ * 显示「这是哪一天 / 当天支出 / 查看这一天的账单」。压暗由弹层自带的遮罩负责。
+ *
+ * 命中检测与绘制共用 [trendBarLayout]，不会出现「点的和亮的不是同一根」。
+ * 点空图（全为 0）时不响应——那种情况下弹层里也没有什么可说的。
+ *
+ * @param selectedStartMs 当前选中柱子的桶起点；`null` = 没有选中
+ * @param onSelect 点中某根柱子。传进来的就是那根柱子的 `TrendPoint`
  */
 @Composable
 internal fun TrendSection(
@@ -403,6 +446,8 @@ internal fun TrendSection(
     startLabel: String,
     endLabel: String,
     modifier: Modifier = Modifier,
+    selectedStartMs: Long? = null,
+    onSelect: (TrendPoint) -> Unit = {},
 ) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(points) {
@@ -415,29 +460,40 @@ internal fun TrendSection(
     val maxBarPx = with(density) { TrendMaxBarWidth.toPx() }
     val minBarPx = with(density) { TrendMinBarHeight.toPx() }
 
+    // 画布宽度要留给点击换算用，所以记在状态里。首帧是 0，此时不响应点击。
+    var canvasWidth by remember { mutableFloatStateOf(0f) }
+
+    // 有柱子被选中时，其余柱子褪色，选中的那根保持墨色——这就是「凸显」
+    val dimmedColor = AppColor.Line
+    val hasSelection = selectedStartMs != null
+
+    // Canvas 是自绘的，默认对读屏软件是一片空白。这里补一条整体描述，
+    // 说明这张图是什么、能做什么——Chart 的语义没法逐柱暴露给读屏，给个概括即可。
+    val a11yLabel = stringResource(R.string.report_trend_a11y, points.size)
+
     Column(modifier = modifier.fillMaxWidth()) {
         SectionHeader(text = stringResource(R.string.report_trend_title))
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(TrendChartHeight),
+                .height(TrendChartHeight)
+                .semantics { contentDescription = a11yLabel }
+                .onSizeChanged { canvasWidth = it.width.toFloat() }
+                .pointerInput(points, canvasWidth) {
+                    if (points.isEmpty() || canvasWidth <= 0f) return@pointerInput
+                    detectTapGestures { offset ->
+                        val layout = trendBarLayout(canvasWidth, points.size, gapPx, maxBarPx)
+                        layout.indexAt(offset.x)?.let { index ->
+                            points.getOrNull(index)?.let(onSelect)
+                        }
+                    }
+                },
         ) {
             if (points.isEmpty()) return@Canvas
             val maxCents = points.maxOf { it.amountCents }
             if (maxCents <= 0L) return@Canvas
 
-            val count = points.size
-            val spacing = if (count > 1) {
-                minOf(gapPx, (size.width - count) / (count - 1)).coerceAtLeast(0f)
-            } else {
-                0f
-            }
-            val barWidth = minOf(
-                ((size.width - spacing * (count - 1)) / count).coerceAtLeast(1f),
-                maxBarPx,
-            )
-            val contentWidth = barWidth * count + spacing * (count - 1)
-            val startX = (size.width - contentWidth) / 2f
+            val layout = trendBarLayout(size.width, points.size, gapPx, maxBarPx)
             val scale = progress.value
 
             points.forEachIndexed { index, point ->
@@ -446,11 +502,15 @@ internal fun TrendSection(
                 val barHeight = maxOf(size.height * ratio * scale, minBarPx * scale)
                     .coerceAtMost(size.height)
                 if (barHeight <= 0f) return@forEachIndexed
-                val corner = minOf(radius, barWidth / 2f, barHeight / 2f)
+                val corner = minOf(radius, layout.barWidth / 2f, barHeight / 2f)
                 drawRoundRect(
-                    color = AppColor.Ink,
-                    topLeft = Offset(startX + index * (barWidth + spacing), size.height - barHeight),
-                    size = Size(barWidth, barHeight),
+                    color = if (hasSelection && point.startMs != selectedStartMs) {
+                        dimmedColor
+                    } else {
+                        AppColor.Ink
+                    },
+                    topLeft = Offset(layout.leftOf(index), size.height - barHeight),
+                    size = Size(layout.barWidth, barHeight),
                     cornerRadius = CornerRadius(corner, corner),
                 )
             }
@@ -467,10 +527,11 @@ internal fun TrendSection(
 }
 
 @StringRes
-private fun presetLabelRes(preset: ReportPreset): Int = when (preset) {
+internal fun presetLabelRes(preset: ReportPreset): Int = when (preset) {
     ReportPreset.ThisWeek -> R.string.report_range_week
+    ReportPreset.Last7Days -> R.string.report_range_last7
     ReportPreset.ThisMonth -> R.string.report_range_month
-    ReportPreset.Last3Months -> R.string.report_range_last3
+    ReportPreset.Last30Days -> R.string.report_range_last30
     ReportPreset.ThisYear -> R.string.report_range_year
     ReportPreset.Custom -> R.string.report_range_custom
 }
@@ -497,13 +558,20 @@ private fun ReportFilterPreview() {
         Column(modifier = Modifier.padding(Space.L)) {
             ReportHeader(onExport = {})
             Box(modifier = Modifier.height(Space.L))
-            ReportPresetRow(preset = ReportPreset.ThisMonth, customRangeLabel = "", onSelect = {})
+            ReportPresetRow(
+                preset = ReportPreset.ThisMonth,
+                customRangeLabel = "",
+                presets = ReportPreset.entries.toList(),
+                onSelect = {},
+                onCustomize = {},
+            )
             Box(modifier = Modifier.height(Space.M))
             ReportCategoryFilterRow(
                 categories = previewCategories(),
                 selectedIds = setOf(1L, 3L),
                 onSelectAll = {},
                 onToggle = {},
+                onCustomize = {},
             )
             Box(modifier = Modifier.height(Space.L))
             ReportSummaryCards(
@@ -548,6 +616,30 @@ private fun ReportRankingEmptyPreview() {
     AppTheme {
         Box(modifier = Modifier.padding(Space.L)) {
             CategoryRankingSection(slices = emptyList())
+        }
+    }
+}
+
+/** 选中某根柱子时的状态：其余柱褪成 `Line`，被点的保持墨色。 */
+@Preview(name = "汇总 / 趋势选中一根柱", showBackground = true, backgroundColor = 0xFFFFFFFF)
+@Composable
+private fun ReportTrendSelectedPreview() {
+    val points = listOf(
+        TrendPoint(0L, 1200L),
+        TrendPoint(1L, 3400L),
+        TrendPoint(2L, 8000L),
+        TrendPoint(3L, 0L),
+        TrendPoint(4L, 5600L),
+        TrendPoint(5L, 2100L),
+    )
+    AppTheme {
+        Box(modifier = Modifier.padding(Space.L)) {
+            TrendSection(
+                points = points,
+                startLabel = "11.04",
+                endLabel = "11.09",
+                selectedStartMs = 2L,
+            )
         }
     }
 }

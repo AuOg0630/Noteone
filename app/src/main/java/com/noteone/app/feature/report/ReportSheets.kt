@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -38,6 +39,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.noteone.app.R
 import com.noteone.app.core.common.DateFormats
+import com.noteone.app.core.data.model.Category
 import com.noteone.app.core.design.AppColor
 import com.noteone.app.core.design.AppTheme
 import com.noteone.app.core.design.AppType
@@ -45,8 +47,12 @@ import com.noteone.app.core.design.Dimension
 import com.noteone.app.core.design.Radius
 import com.noteone.app.core.design.Space
 import com.noteone.app.core.design.component.AppBottomSheet
+import com.noteone.app.core.design.component.CategoryChip
+import com.noteone.app.core.design.component.MoneyText
 import com.noteone.app.core.design.component.PrimaryButton
 import com.noteone.app.core.design.component.SecondaryButton
+import com.noteone.app.core.design.component.SelectionChip
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -56,6 +62,9 @@ private const val FIRST_YEAR = 2000
 /** 选择器三列的高度与单格高度。 */
 private val PickerHeight = 200.dp
 private val PickerItemHeight = 40.dp
+
+/** 显示项弹层每行放几个 chip。 */
+private const val CHIP_COLUMNS = 3
 
 /** 正在编辑范围的哪一端。 */
 private enum class RangeEnd { Start, End }
@@ -296,6 +305,217 @@ private fun CustomRangeSheetPreview() {
             ) {
                 RangeField("起始日", LocalDate.of(2026, 9, 1), true, {}, Modifier.weight(1f))
                 RangeField("结束日", LocalDate.of(2026, 9, 29), false, {}, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/**
+ * 汇总页「显示哪些 chip」的设置弹层。
+ *
+ * 两行 chip 的显示项都归这里管：上半是时间范围，下半是分类筛选。勾选即生效
+ * （不做「确定 / 取消」——这是个纯展示偏好，即时反馈比多一次点击值当），
+ * 点「恢复默认」把两项都清回全选。
+ *
+ * **不允许清空**：一个都不选时 chip 行会变成空的，用户在那里找不到任何入口
+ * 再点回来。所以至少留一项，最后一项的点击被忽略。
+ */
+@Composable
+internal fun ReportChipsSheet(
+    presets: List<ReportPreset>,
+    visiblePresets: Set<ReportPreset>,
+    categories: List<Category>,
+    visibleCategoryIds: Set<Long>,
+    onTogglePreset: (ReportPreset) -> Unit,
+    onToggleCategory: (Long) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AppBottomSheet(onDismissRequest = onDismiss) {
+        Text(
+            text = stringResource(R.string.report_customize_title),
+            style = AppType.SectionTitle,
+            color = AppColor.Ink,
+        )
+        Box(modifier = Modifier.height(Space.S))
+        Text(
+            text = stringResource(R.string.report_customize_body),
+            style = AppType.Caption,
+            color = AppColor.Muted,
+        )
+
+        ChipGroupLabel(text = stringResource(R.string.report_customize_presets))
+        ChipToggleWrap(
+            labels = presets.map { stringResource(presetLabelRes(it)) },
+            selectedIndices = presets.indices.filter { presets[it] in visiblePresets }.toSet(),
+            onToggle = { index -> onTogglePreset(presets[index]) },
+            colors = presets.map { null },
+        )
+
+        ChipGroupLabel(text = stringResource(R.string.report_customize_categories))
+        if (categories.isEmpty()) {
+            Text(
+                text = stringResource(R.string.report_empty),
+                style = AppType.Caption,
+                color = AppColor.Faint,
+            )
+        } else {
+            ChipToggleWrap(
+                labels = categories.map { it.name },
+                selectedIndices = categories.indices
+                    .filter { categories[it].id in visibleCategoryIds }
+                    .toSet(),
+                onToggle = { index -> onToggleCategory(categories[index].id) },
+                colors = categories.map { it.colorKey },
+            )
+        }
+
+        Box(modifier = Modifier.height(Space.XL))
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.M)) {
+            SecondaryButton(
+                text = stringResource(R.string.report_customize_reset),
+                onClick = onReset,
+                modifier = Modifier.weight(1f),
+            )
+            PrimaryButton(
+                text = stringResource(R.string.report_customize_done),
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/** 弹层内的分组小标题。 */
+@Composable
+private fun ChipGroupLabel(text: String) {
+    Text(
+        text = text,
+        style = AppType.Caption,
+        color = AppColor.Muted,
+        modifier = Modifier.padding(top = Space.L, bottom = Space.S),
+    )
+}
+
+/**
+ * 点开趋势柱后的详情弹层。
+ *
+ * 回答三件事：**这是哪天 / 那天花了多少 / 去看那天的明细**。
+ *
+ * 时间范围 > 31 天时图表按月聚合，此时标题是「2026 年 11 月」，按钮是「查看这个月的账单」；
+ * 按日聚合时说「11 月 4 日 周二」，按钮是「查看这一天的账单」。
+ *
+ * 金额为 0 的桶（那天没花钱）照样能点开——写一句「这天没有支出」比点了没反应更好，
+ * 而且「跳过去看看那天到底记了什么（比如只有收入）」本身也是合理需求。
+ */
+@Composable
+internal fun TrendBarSheet(
+    point: TrendPoint,
+    granularity: Granularity,
+    onJump: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val date = DateFormats.toLocalDate(point.startMs)
+    val isDaily = granularity == Granularity.DAILY
+
+    AppBottomSheet(onDismissRequest = onDismiss) {
+        Text(
+            text = if (isDaily) {
+                stringResource(R.string.report_bar_day_title, DateFormats.monthDay(point.startMs), weekdayName(date))
+            } else {
+                DateFormats.yearMonth(date)
+            },
+            style = AppType.SectionTitle,
+            color = AppColor.Ink,
+        )
+        Box(modifier = Modifier.height(Space.L))
+
+        Text(
+            text = stringResource(R.string.report_bar_amount_label),
+            style = AppType.Caption,
+            color = AppColor.Muted,
+        )
+        Box(modifier = Modifier.height(Space.XS))
+        MoneyText(cents = point.amountCents, style = AppType.AmountStat, color = AppColor.Ink)
+        if (point.amountCents <= 0L) {
+            Box(modifier = Modifier.height(Space.XS))
+            Text(
+                text = stringResource(
+                    if (isDaily) R.string.report_bar_empty_day else R.string.report_bar_empty_month,
+                ),
+                style = AppType.Caption,
+                color = AppColor.Faint,
+            )
+        }
+
+        Box(modifier = Modifier.height(Space.XL))
+        PrimaryButton(
+            text = stringResource(
+                if (isDaily) R.string.report_bar_jump_day else R.string.report_bar_jump_month,
+            ),
+            onClick = onJump,
+        )
+        Box(modifier = Modifier.height(Space.S))
+        SecondaryButton(text = stringResource(R.string.report_bar_close), onClick = onDismiss)
+    }
+}
+
+/** `周二` 这类星期名。用 `DayOfWeek` 序号取，避免再引一套 Locale 相关的格式化。 */
+private fun weekdayName(date: LocalDate): String =
+    "周" + when (date.dayOfWeek) {
+        DayOfWeek.MONDAY -> "一"
+        DayOfWeek.TUESDAY -> "二"
+        DayOfWeek.WEDNESDAY -> "三"
+        DayOfWeek.THURSDAY -> "四"
+        DayOfWeek.FRIDAY -> "五"
+        DayOfWeek.SATURDAY -> "六"
+        DayOfWeek.SUNDAY -> "日"
+    }
+
+/**
+ * 可多选的 chip 网格。每行放 3 个，`weight(1f)` 均分。
+ *
+ * `colors` 与 `labels` 一一对应：分类用语义色（与筛选行一致），时间范围传 `null` 走墨色。
+ */
+@Composable
+private fun ChipToggleWrap(
+    labels: List<String>,
+    selectedIndices: Set<Int>,
+    onToggle: (Int) -> Unit,
+    colors: List<String?>,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        labels.indices.chunked(CHIP_COLUMNS).forEach { rowIndices ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = Space.S),
+                horizontalArrangement = Arrangement.spacedBy(Space.S),
+            ) {
+                rowIndices.forEach { index ->
+                    val selected = index in selectedIndices
+                    val colorKey = colors[index]
+                    val modifier = Modifier.weight(1f)
+                    if (colorKey != null) {
+                        CategoryChip(
+                            name = labels[index],
+                            colorKey = colorKey,
+                            selected = selected,
+                            onClick = { onToggle(index) },
+                            modifier = modifier,
+                        )
+                    } else {
+                        SelectionChip(
+                            label = labels[index],
+                            selected = selected,
+                            onClick = { onToggle(index) },
+                            modifier = modifier,
+                        )
+                    }
+                }
+                repeat(CHIP_COLUMNS - rowIndices.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
             }
         }
     }

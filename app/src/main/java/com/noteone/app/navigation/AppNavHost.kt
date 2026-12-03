@@ -33,7 +33,6 @@ import com.noteone.app.core.design.component.AppBottomBar
 import com.noteone.app.core.design.component.AppRootScaffold
 import com.noteone.app.feature.book.BookManageScreen
 import com.noteone.app.feature.category.CategoryManageScreen
-import com.noteone.app.feature.category.QuickActionManageScreen
 import com.noteone.app.feature.ledger.LedgerScreen
 import com.noteone.app.feature.onboarding.OnboardingScreen
 import com.noteone.app.feature.onboarding.OnboardingState
@@ -41,8 +40,12 @@ import com.noteone.app.feature.record.RecordScreen
 import com.noteone.app.feature.report.ReportScreen
 import com.noteone.app.feature.settings.SettingsScreen
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.time.LocalDate
 
 /**
  * 「重复点击当前 Tab」事件流。
@@ -59,6 +62,36 @@ object TabReselect {
 
     fun emit(route: Route) {
         _events.tryEmit(route)
+    }
+}
+
+/**
+ * 「跳到账单页的某一天」的待处理请求。
+ *
+ * 汇总页的趋势图点开某根柱子 → 点「查看这一天的账单」→ 切到账单 Tab 并定位到那一天。
+ *
+ * ### 为什么用 StateFlow 而不是像 [TabReselect] 那样用 SharedFlow
+ *
+ * 切 Tab 是异步的：`navigate()` 返回时账单页还没被组合，也就还没有人订阅。
+ * `MutableSharedFlow(replay = 0)` 在没有订阅者时 `tryEmit` 会**直接丢掉**这个值，
+ * 跳转就时灵时不灵。`StateFlow` 会保留最新值，等账单页组合起来后立刻收到，
+ * 时序问题就此消失。
+ *
+ * 账单页处理完调 [consume] 清空，所以「正常进入账单页」不会误触发一次跳转。
+ */
+object LedgerJump {
+
+    private val _pending = MutableStateFlow<LocalDate?>(null)
+
+    /** 待跳转的自然日；`null` = 没有待处理请求。 */
+    val pending: StateFlow<LocalDate?> = _pending.asStateFlow()
+
+    fun request(date: LocalDate) {
+        _pending.value = date
+    }
+
+    fun consume() {
+        _pending.value = null
     }
 }
 
@@ -222,14 +255,22 @@ fun AppNavHost(
             PageSurface { LedgerScreen() }
         }
         composable(Route.Report.path) {
-            PageSurface { ReportScreen() }
+            PageSurface {
+                ReportScreen(
+                    onOpenLedgerDay = { date ->
+                        // 先登记目标日期再切 Tab：切 Tab 是异步的，账单页组合起来后
+                        // 会从 StateFlow 里读到这个值（详见 LedgerJump 的说明）。
+                        LedgerJump.request(date)
+                        selectTab(navController, Route.Report, Route.Ledger)
+                    },
+                )
+            }
         }
         composable(Route.Settings.path) {
             PageSurface {
                 SettingsScreen(
                     onOpenBookManage = { navController.navigateSafely(Route.BookManage.path) },
                     onOpenCategoryManage = { navController.navigateSafely(Route.CategoryManage.path) },
-                    onOpenQuickActionManage = { navController.navigateSafely(Route.QuickActionManage.path) },
                 )
             }
         }
@@ -238,9 +279,6 @@ fun AppNavHost(
         }
         composable(Route.CategoryManage.path) {
             PageSurface { CategoryManageScreen(onBack = { navController.popBackStack() }) }
-        }
-        composable(Route.QuickActionManage.path) {
-            PageSurface { QuickActionManageScreen(onBack = { navController.popBackStack() }) }
         }
     }
 }

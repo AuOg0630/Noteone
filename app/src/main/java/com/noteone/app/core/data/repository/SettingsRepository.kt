@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.noteone.app.core.data.dao.BookDao
 import com.noteone.app.core.data.dao.CategoryDao
 import com.noteone.app.core.data.model.Direction
@@ -56,6 +57,22 @@ interface SettingsRepository {
     /** 记账成功后是否推送「今天第几笔」通知，默认开。 */
     val recordNoticeEnabled: Flow<Boolean>
 
+    /**
+     * 汇总页要显示的时间范围预设 key（`ReportPreset.name`）。
+     *
+     * **空集合 = 全部显示**，与「用户主动隐藏了所有项」区分开——后者会被拒绝写入，
+     * 所以页面永远至少有一个 chip 可点。
+     */
+    val reportPresets: Flow<Set<String>>
+
+    /**
+     * 汇总页分类筛选行要显示的分类 id。
+     *
+     * **空集合 = 全部显示**，同样的口径。分类本身被删掉时不需要清理这份偏好，
+     * 页面渲染时按「现有分类 ∩ 偏好集合」取值，多出来的 id 自然不出现。
+     */
+    val reportCategoryIds: Flow<Set<Long>>
+
     suspend fun setCurrentBookId(id: Long)
 
     suspend fun setDefaultDirection(direction: Int)
@@ -71,6 +88,10 @@ interface SettingsRepository {
     suspend fun setTileFirstRunDone(done: Boolean)
 
     suspend fun setRecordNoticeEnabled(enabled: Boolean)
+
+    suspend fun setReportPresets(keys: Set<String>)
+
+    suspend fun setReportCategoryIds(ids: Set<Long>)
 }
 
 @Singleton
@@ -125,6 +146,14 @@ class SettingsRepositoryImpl @Inject constructor(
         .map { it[Keys.RecordNoticeEnabled] ?: true }
         .distinctUntilChanged()
 
+    override val reportPresets: Flow<Set<String>> = dataStore.data
+        .map { prefs -> prefs[Keys.ReportPresets].orEmpty().toSet() }
+        .distinctUntilChanged()
+
+    override val reportCategoryIds: Flow<Set<Long>> = dataStore.data
+        .map { prefs -> prefs[Keys.ReportCategoryIds].orEmpty().mapNotNull { it.toLongOrNull() }.toSet() }
+        .distinctUntilChanged()
+
     override suspend fun setCurrentBookId(id: Long) {
         dataStore.edit { it[Keys.CurrentBookId] = id }
     }
@@ -155,6 +184,28 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override suspend fun setRecordNoticeEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.RecordNoticeEnabled] = enabled }
+    }
+
+    /**
+     * 空集合按「恢复默认（全部显示）」处理，直接清掉这条偏好。
+     *
+     * 不用空集合表示「一项都不显示」：那样页面上会给用户一个点不出任何东西的
+     * 空 chip 行，没有任何补救入口。
+     */
+    override suspend fun setReportPresets(keys: Set<String>) {
+        dataStore.edit { prefs ->
+            if (keys.isEmpty()) prefs.remove(Keys.ReportPresets) else prefs[Keys.ReportPresets] = keys
+        }
+    }
+
+    override suspend fun setReportCategoryIds(ids: Set<Long>) {
+        dataStore.edit { prefs ->
+            if (ids.isEmpty()) {
+                prefs.remove(Keys.ReportCategoryIds)
+            } else {
+                prefs[Keys.ReportCategoryIds] = ids.map { it.toString() }.toSet()
+            }
+        }
     }
 
     /** 存储值失效时回退到默认账本 / 第一个账本，并把回退结果写回，避免每次都重新计算。 */
@@ -189,5 +240,7 @@ class SettingsRepositoryImpl @Inject constructor(
         val PreferCurrencySymbol = booleanPreferencesKey("prefer_currency_symbol")
         val TileFirstRunDone = booleanPreferencesKey("tile_first_run_done")
         val RecordNoticeEnabled = booleanPreferencesKey("record_notice_enabled")
+        val ReportPresets = stringSetPreferencesKey("report_presets")
+        val ReportCategoryIds = stringSetPreferencesKey("report_category_ids")
     }
 }

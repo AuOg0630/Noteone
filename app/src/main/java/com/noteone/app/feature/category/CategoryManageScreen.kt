@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ import com.noteone.app.core.data.model.Direction
 import com.noteone.app.core.design.AppColor
 import com.noteone.app.core.design.AppType
 import com.noteone.app.core.design.SemanticColor
+import com.noteone.app.core.design.SemanticKeys
 import com.noteone.app.core.design.Space
 import com.noteone.app.core.design.component.TextButtonSmall
 import com.noteone.app.core.design.component.TextToggleRow
@@ -48,13 +50,18 @@ import kotlinx.coroutines.launch
 private const val FAILURE_SNACKBAR_MS = 4_000L
 
 /**
- * 分类管理页（二级页，不带底栏）。任务书 §4。
+ * 分类管理页（二级页，不带底栏）。
  *
  * 支出 / 收入两个分区（三态切换的视觉与账单页、记账页完全一致），
- * 条目 = 色点 + 名称 + 拖拽手柄；点条目编辑，长按手柄排序。
+ * 条目 = 色点 + 名称 + （在快捷区时）一个「快捷」标记 + 拖拽手柄；
+ * 点条目编辑，长按手柄排序。
  *
- * **删除 = 归档**：归档后不再出现在记账页，但历史记录仍显示原分类名与色点，
- * 并且可以在「已归档」区恢复。
+ * 三个出口，语义不同：
+ * - **快捷区开关**（编辑弹层里）：只是决定它出不出现在快捷区，分类还在；
+ * - **归档**：不再出现在记账页与快捷区，历史记录仍显示原分类名与色点，可恢复；
+ * - **删除**：行被抹掉，名下记录转成「未分类」。这是 v1.8 才有的，也是用户明确要的。
+ *
+ * 排序同时决定快捷区顺序——**没有第二套顺序**，避免两处互相打架。
  */
 @Composable
 fun CategoryManageScreen(
@@ -69,9 +76,11 @@ fun CategoryManageScreen(
     var showEditor by remember { mutableStateOf(false) }
     var editingCategory by remember { mutableStateOf<Category?>(null) }
     var archivingCategory by remember { mutableStateOf<Category?>(null) }
+    var deletingCategory by remember { mutableStateOf<Category?>(null) }
 
     val ackLabel = stringResource(R.string.settings_ack)
     val failedText = stringResource(R.string.settings_category_failed)
+    val pinnedLabel = stringResource(R.string.settings_category_quick_badge)
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect {
@@ -128,7 +137,11 @@ fun CategoryManageScreen(
                 modifier = Modifier.fillMaxSize(),
                 // 已归档区固定在列表末尾，不参与拖拽；没有归档分类时它自己不渲染
                 trailingContent = {
-                    ArchivedCategories(items = state.archived, onRestore = viewModel::restore)
+                    ArchivedCategories(
+                        items = state.archived,
+                        onRestore = viewModel::restore,
+                        onDelete = { deletingCategory = it },
+                    )
                 },
             ) { index, category, _, handle ->
                 ManageRow(
@@ -140,6 +153,7 @@ fun CategoryManageScreen(
                     divider = index < state.categories.lastIndex,
                     handle = handle,
                     leading = { ColorDot(colorKey = category.colorKey) },
+                    subtitle = if (category.pinned) pinnedLabel else null,
                 )
             }
         }
@@ -160,18 +174,24 @@ fun CategoryManageScreen(
             initialName = editing?.name.orEmpty(),
             initialColorKey = editing?.colorKey ?: SemanticColor.keys.first(),
             initialDirection = editing?.direction ?: state.direction,
-            onSave = { name, direction, colorKey ->
+            initialPinned = editing?.pinned ?: false,
+            onSave = { name, direction, colorKey, pinned ->
                 if (editing == null) {
-                    viewModel.add(name, direction, colorKey)
+                    viewModel.add(name, direction, colorKey, pinned)
                 } else {
                     viewModel.rename(editing.id, name)
                     viewModel.setColor(editing.id, colorKey)
+                    if (pinned != editing.pinned) viewModel.setPinned(editing.id, pinned)
                 }
                 showEditor = false
             },
             onArchive = {
                 showEditor = false
                 archivingCategory = editing
+            },
+            onDelete = {
+                showEditor = false
+                deletingCategory = editing
             },
             onDismiss = { showEditor = false },
         )
@@ -188,13 +208,32 @@ fun CategoryManageScreen(
             onDismiss = { archivingCategory = null },
         )
     }
+
+    val deleting = deletingCategory
+    if (deleting != null) {
+        CategoryDeleteSheet(
+            categoryName = deleting.name,
+            recordCount = 0,
+            onConfirm = {
+                viewModel.delete(deleting.id)
+                deletingCategory = null
+            },
+            onDismiss = { deletingCategory = null },
+        )
+    }
 }
 
-/** 「已归档」折叠区：条目不可拖拽，行尾一个「恢复」。没有归档分类时整块不渲染。 */
+/**
+ * 「已归档」区：条目不可拖拽，行尾「恢复」；已归档的分类也能删掉。
+ *
+ * 删除入口放在这里是有意的——归档之后还想要它彻底消失，是同一个决定的下一步，
+ * 不该逼用户先恢复回主列表再删。
+ */
 @Composable
 private fun ArchivedCategories(
     items: List<Category>,
     onRestore: (Long) -> Unit,
+    onDelete: (Category) -> Unit,
 ) {
     if (items.isEmpty()) return
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -209,6 +248,12 @@ private fun ArchivedCategories(
                     TextButtonSmall(
                         text = stringResource(R.string.settings_category_restore),
                         onClick = { onRestore(category.id) },
+                    )
+                    Box(modifier = Modifier.width(Space.L))
+                    TextButtonSmall(
+                        text = stringResource(R.string.settings_delete),
+                        onClick = { onDelete(category) },
+                        color = SemanticColor.of(SemanticKeys.Red).fg,
                     )
                 },
             )

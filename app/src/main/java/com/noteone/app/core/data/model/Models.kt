@@ -23,6 +23,12 @@ data class Book(
     val createdAt: Long,
 )
 
+/**
+ * 分类。v1.8 起**分类本身就是快捷按钮**：
+ * [pinned] 为 true 的分类会出现在快捷区（悬浮面板的快捷按钮行、汇总页的分类筛选行）。
+ *
+ * 不再有「快捷按钮」这个独立实体——一个按钮就是一个分类，没有「按钮属于哪个分类」。
+ */
 data class Category(
     val id: Long,
     val name: String,
@@ -32,15 +38,8 @@ data class Category(
     val sortOrder: Int,
     val isBuiltin: Boolean,
     val archived: Boolean,
-)
-
-data class QuickAction(
-    val id: Long,
-    val label: String,
-    val categoryId: Long,
-    val direction: Int,
-    val sortOrder: Int,
-    val archived: Boolean,
+    /** 是否出现在快捷区。顺序直接复用 [sortOrder]，不再单独存一份快捷区顺序。 */
+    val pinned: Boolean = false,
 )
 
 data class Transaction(
@@ -102,6 +101,8 @@ object CategoryScope {
 object TransactionSource {
     const val Manual = 0
     const val TileOcr = 1
+
+    /** v1.8 起不再产生新值，仅用于读旧数据与备份。 */
     const val QuickAction = 2
     const val Edit = 3
 

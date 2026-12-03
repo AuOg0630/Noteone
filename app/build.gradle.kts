@@ -44,8 +44,8 @@ android {
         applicationId = "com.noteone.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.7"
+        versionCode = 8
+        versionName = "1.9"
     }
 
     buildTypes {

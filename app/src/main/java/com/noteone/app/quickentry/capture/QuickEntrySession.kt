@@ -45,7 +45,6 @@ import com.noteone.app.core.common.Money
 import com.noteone.app.core.data.model.Category
 import com.noteone.app.core.data.model.CategoryScope
 import com.noteone.app.core.data.model.Direction
-import com.noteone.app.core.data.model.QuickAction
 import com.noteone.app.core.data.model.TransactionDraft
 import com.noteone.app.core.data.model.TransactionSource
 import com.noteone.app.core.data.seed.BuiltInData
@@ -449,14 +448,13 @@ class QuickEntrySession(
         val hasCandidates = top != null
 
         panelState.value = QuickEntryPanelState(
-            // 规范 §7.2 / §8.6 明确「默认支出」；用户点了收入类快捷按钮才会切过去
+            // 规范 §7.2 / §8.6 明确「默认支出」；用户点了收入类快捷分类才会切过去
             isIncome = false,
             amountText = top?.let { AmountInputRules.normalize(Money.centsToPlain(it.cents)) }.orEmpty(),
             note = "",
             candidates = candidates,
             selectedCandidateIndex = if (hasCandidates) 0 else -1,
-            quickActions = inputs.quickActions,
-            categoryById = inputs.categoryById,
+            quickCategories = inputs.quickCategories.filter { !it.archived },
             selectedCategoryId = resolveCategory(Direction.Expense),
             // 没识别到金额时自动展开键盘（规范 §7.3）
             keypadExpanded = !hasCandidates,
@@ -521,7 +519,7 @@ class QuickEntrySession(
                         onBackspace = ::onBackspace,
                         onToggleKeypad = ::onToggleKeypad,
                         onCandidateSelect = ::onCandidateSelect,
-                        onQuickActionSelect = ::onQuickActionSelect,
+                        onQuickCategorySelect = ::onQuickCategorySelect,
                         onNoteChange = ::onNoteChange,
                         onNoteFocusChange = { focused -> if (focused) movePanelToTop() },
                         onDragBy = ::dragPanelBy,
@@ -699,13 +697,13 @@ class QuickEntrySession(
         )
     }
 
-    /** 快捷按钮点击 = 选中该分类；**收入类按钮顺带把方向切成收入**（规范 §8.6）。 */
-    private fun onQuickActionSelect(action: QuickAction) {
+    /** 快捷分类点击 = 选中它；**收入侧的分类顺带把方向切成收入**（规范 §8.6）。 */
+    private fun onQuickCategorySelect(category: Category) {
         panelState.value = panelState.value.copy(
-            isIncome = action.direction == Direction.Income,
-            selectedCategoryId = action.categoryId,
+            isIncome = category.direction == Direction.Income,
+            selectedCategoryId = category.id,
         )
-        sessionScope.launch { repositories.settings.setLastUsedCategoryId(action.categoryId) }
+        sessionScope.launch { repositories.settings.setLastUsedCategoryId(category.id) }
     }
 
     private fun onNoteChange(value: String) {
@@ -913,6 +911,7 @@ class QuickEntrySession(
 
     private data class CategoryPart(
         val active: List<Category>,
+        val pinned: List<Category>,
         val byId: Map<Long, Category>,
     )
 
@@ -928,19 +927,19 @@ class QuickEntrySession(
                     repositories.books.observeCurrent(),
                     combine(
                         repositories.categories.observeActive(),
+                        repositories.categories.observePinned(),
                         repositories.categories.observeAll(),
-                    ) { active, all -> CategoryPart(active, all.associateBy { it.id }) },
-                    repositories.quickActions.observeActive(),
+                    ) { active, pinned, all -> CategoryPart(active, pinned, all.associateBy { it.id }) },
                     combine(
                         repositories.settings.lastUsedCategoryId,
                         repositories.settings.preferCurrencySymbol,
                     ) { last, prefer -> SettingsPart(last, prefer) },
-                ) { book, categoryPart, actions, settingsPart ->
+                ) { book, categoryPart, settingsPart ->
                     SessionInputs(
                         bookId = book.id,
                         categories = categoryPart.active,
+                        quickCategories = categoryPart.pinned,
                         categoryById = categoryPart.byId,
-                        quickActions = actions,
                         lastCategoryId = settingsPart.lastCategoryId,
                         preferCurrencySymbol = settingsPart.preferCurrencySymbol,
                     )
@@ -948,8 +947,7 @@ class QuickEntrySession(
                     inputs = value
                     if (panelWindowShown && panelView != null) {
                         panelState.value = panelState.value.copy(
-                            quickActions = value.quickActions,
-                            categoryById = value.categoryById,
+                            quickCategories = value.quickCategories,
                         )
                     }
                 }
@@ -1088,8 +1086,9 @@ class QuickEntrySession(
     private data class SessionInputs(
         val bookId: Long = 0L,
         val categories: List<Category> = emptyList(),
+        /** 快捷区分类（`pinned` 且未归档）。 */
+        val quickCategories: List<Category> = emptyList(),
         val categoryById: Map<Long, Category> = emptyMap(),
-        val quickActions: List<QuickAction> = emptyList(),
         val lastCategoryId: Long = 0L,
         val preferCurrencySymbol: Boolean = true,
     )

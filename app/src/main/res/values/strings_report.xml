@@ -15,10 +15,20 @@
 
     <!-- 时间范围 -->
     <string name="report_range_week">本周</string>
+    <string name="report_range_last7">最近 7 天</string>
     <string name="report_range_month">本月</string>
-    <string name="report_range_last3">近 3 月</string>
+    <string name="report_range_last30">最近 30 天</string>
     <string name="report_range_year">今年</string>
     <string name="report_range_custom">自定义</string>
+
+    <!-- 显示项自定义 -->
+    <string name="report_customize_action">筛选</string>
+    <string name="report_customize_title">显示哪些快捷项</string>
+    <string name="report_customize_body">勾选的项目会出现在汇总页顶部两行里，至少保留一项。</string>
+    <string name="report_customize_presets">时间范围</string>
+    <string name="report_customize_categories">分类筛选</string>
+    <string name="report_customize_reset">恢复默认</string>
+    <string name="report_customize_done">完成</string>
 
     <!-- 分类筛选 -->
     <string name="report_filter_all">全部</string>
@@ -41,6 +51,17 @@
 
     <!-- 趋势 -->
     <string name="report_trend_title">趋势</string>
+    <!-- 读屏时的图表描述：Canvas 自绘的图本身没有语义，只能靠这一句交代能做什么 -->
+    <string name="report_trend_a11y">支出趋势图，共 %1$d 个数据点。点按柱子可查看具体日期</string>
+
+    <!-- 趋势柱点开后的弹层 -->
+    <string name="report_bar_day_title">%1$s %2$s</string>
+    <string name="report_bar_amount_label">当天支出</string>
+    <string name="report_bar_empty_day">这天没有支出</string>
+    <string name="report_bar_empty_month">这个月没有支出</string>
+    <string name="report_bar_jump_day">查看这一天的账单</string>
+    <string name="report_bar_jump_month">查看这个月的账单</string>
+    <string name="report_bar_close">关闭</string>
 
     <!-- 自定义时间范围弹层 -->
     <string name="report_custom_title">自定义时间范围</string>

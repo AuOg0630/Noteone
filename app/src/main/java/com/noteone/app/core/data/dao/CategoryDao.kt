@@ -27,6 +27,15 @@ interface CategoryDao {
     fun observeActive(): Flow<List<CategoryEntity>>
 
     /**
+     * 快捷区用：未归档且被标记为「常用」的分类，按 `sortOrder` 升序。
+     *
+     * v1.8 起快捷按钮就是分类本身，`pinned` 是唯一开关，没有第二张表、也没有
+     * 「按钮指向哪个分类」这层间接关系。
+     */
+    @Query("SELECT * FROM categories WHERE archived = 0 AND pinned = 1 ORDER BY sortOrder ASC, id ASC")
+    fun observePinned(): Flow<List<CategoryEntity>>
+
+    /**
      * 历史记录 join 用：**必须包含已归档分类**，否则历史账单会显示「未知分类」。
      * 归档只是让它不再出现在选择器里。
      */
@@ -55,6 +64,9 @@ interface CategoryDao {
     @Query("SELECT COUNT(*) FROM categories WHERE archived = 0 AND direction = :direction")
     suspend fun countActiveForDirection(direction: Int): Int
 
+    @Query("SELECT COUNT(*) FROM categories WHERE pinned = 1 AND archived = 0")
+    suspend fun countPinned(): Int
+
     @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM categories WHERE direction = :direction")
     suspend fun maxSortOrder(direction: Int): Int
 
@@ -79,11 +91,16 @@ interface CategoryDao {
     @Query("UPDATE categories SET archived = :archived WHERE id = :id")
     suspend fun setArchived(id: Long, archived: Boolean)
 
+    /** 归档与删除互斥：归档时不可能是常用。 */
+    @Query("UPDATE categories SET pinned = :pinned WHERE id = :id")
+    suspend fun setPinned(id: Long, pinned: Boolean)
+
     @Query("UPDATE categories SET sortOrder = :sortOrder WHERE id = :id")
     suspend fun setSortOrder(id: Long, sortOrder: Int)
 
-    @Query("DELETE FROM categories WHERE id = :id AND isBuiltin = 0")
-    suspend fun deleteNonBuiltin(id: Long)
+    /** 物理删除。内置分类也允许删——用户删掉「娱乐」是他的权利，不是数据库的约束。 */
+    @Query("DELETE FROM categories WHERE id = :id")
+    suspend fun delete(id: Long)
 
     @Query("DELETE FROM categories")
     suspend fun deleteAll()

@@ -81,7 +81,6 @@ private val ANY_FILE = arrayOf("*/*")
 fun SettingsScreen(
     onOpenBookManage: () -> Unit,
     onOpenCategoryManage: () -> Unit,
-    onOpenQuickActionManage: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
@@ -317,11 +316,7 @@ fun SettingsScreen(
                     text = stringResource(R.string.settings_category_manage),
                     onClick = onOpenCategoryManage,
                 )
-                Divider()
-                SettingRow(
-                    text = stringResource(R.string.settings_quick_action_manage),
-                    onClick = onOpenQuickActionManage,
-                )
+                SettingsNote(text = stringResource(R.string.settings_category_manage_note))
                 Divider()
                 SettingRow(
                     text = stringResource(R.string.settings_default_direction),

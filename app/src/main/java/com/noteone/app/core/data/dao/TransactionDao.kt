@@ -147,6 +147,17 @@ interface TransactionDao {
     @Query("DELETE FROM transactions WHERE bookId = :bookId")
     suspend fun deleteAllOfBook(bookId: Long)
 
+    /**
+     * 删除分类前把手上的记录摘成「未分类」。
+     *
+     * `transactions.categoryId` 没有外键（历史要能显示已归档分类），所以删分类
+     * 不会自动牵连记录；这一步是显式做的，金额与备注一个字都不动。
+     *
+     * @return 被摘掉的记录条数
+     */
+    @Query("UPDATE transactions SET categoryId = NULL, updatedAt = :now WHERE categoryId = :categoryId")
+    suspend fun clearCategory(categoryId: Long, now: Long): Int
+
     /** 清空所有数据（设置页的危险操作，需二次确认 + 输入「清空」）。 */
     @Query("DELETE FROM transactions")
     suspend fun deleteAll()

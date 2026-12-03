@@ -75,29 +75,6 @@ fun CategoryChip(
 }
 
 /**
- * 快捷用途 chip（规范 §5.1）。
- *
- * 视觉与 [CategoryChip] 完全一致——「点击 = 选中该按钮对应的分类」，
- * 所以它必须看起来就是分类 chip，不能让用户以为点一下就入账。
- */
-@Composable
-fun QuickActionChip(
-    label: String,
-    colorKey: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    CategoryChip(
-        name = label,
-        colorKey = colorKey,
-        selected = selected,
-        onClick = onClick,
-        modifier = modifier,
-    )
-}
-
-/**
  * 非分类的选择 chip：时间范围、金额候选、分类筛选（规范 §5.3 / §8.6）。
  *
  * 选中态用 `#111111` 底 + `#FFFFFF` 字——因为这里没有语义色可依附，
@@ -216,13 +193,9 @@ private fun ChipsPreview() {
                 CategoryChip("购物", SemanticKeys.Yellow, false, {})
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.S)) {
-                QuickActionChip("午餐", SemanticKeys.Red, true, {})
-                QuickActionChip("地铁公交", SemanticKeys.Blue, false, {})
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.S)) {
                 SelectionChip("本周", false, {})
                 SelectionChip("本月", true, {})
-                SelectionChip("近 3 月", false, {})
+                SelectionChip("最近 30 天", false, {})
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.S)) {
                 ActionChip("分类", AppIcons.CaretDown, {})

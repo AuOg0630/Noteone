@@ -14,7 +14,6 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
 import com.noteone.app.core.data.dao.BookDao
 import com.noteone.app.core.data.dao.CategoryDao
-import com.noteone.app.core.data.dao.QuickActionDao
 import com.noteone.app.core.data.dao.TransactionDao
 import com.noteone.app.core.data.db.AppDatabase
 import dagger.Module
@@ -60,9 +59,6 @@ object DatabaseModule {
 
     @Provides
     fun provideCategoryDao(database: AppDatabase): CategoryDao = database.categoryDao()
-
-    @Provides
-    fun provideQuickActionDao(database: AppDatabase): QuickActionDao = database.quickActionDao()
 
     private const val SETTINGS_DATASTORE_NAME = "settings"
 }

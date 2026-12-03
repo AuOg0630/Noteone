@@ -151,4 +151,43 @@ class LedgerGroupingTest {
 
         assertEquals(TimeRanges.endOfDay(LocalDate.of(2028, 2, 29)), range.last)
     }
+
+    // ------------------------------------------------------------------ 跳转到某一天
+
+    /** 造一份「每天有 n 条记录」的分组，用于验证下标累加。 */
+    private fun groupsWithSizes(vararg sizes: Int): List<LedgerDayGroup> =
+        sizes.mapIndexed { index, size ->
+            LedgerDayGroup(
+                dateLabel = "D$index",
+                expenseCents = 0L,
+                incomeCents = 0L,
+                items = sample().take(size),
+            )
+        }
+
+    @Test
+    fun `某一天的下标要把前面的组头与条目一起累加`() {
+        // 三组，每组 2 条：布局是 [头,项,项][头,项,项][头,项,项]
+        val groups = groupsWithSizes(2, 2, 2)
+
+        assertEquals(0, dayHeaderIndex(groups, "D0"))
+        assertEquals(3, dayHeaderIndex(groups, "D1"))
+        assertEquals(6, dayHeaderIndex(groups, "D2"))
+    }
+
+    @Test
+    fun `条目数量不等时下标仍然正确`() {
+        val groups = groupsWithSizes(1, 3, 0, 2)
+
+        assertEquals(0, dayHeaderIndex(groups, "D0"))
+        assertEquals(2, dayHeaderIndex(groups, "D1"))  // D0: 头(0)+项(1)；D1 的头在 2
+        assertEquals(6, dayHeaderIndex(groups, "D2"))
+        assertEquals(7, dayHeaderIndex(groups, "D3"))
+    }
+
+    @Test
+    fun `不存在的日期返回 null`() {
+        assertNull(dayHeaderIndex(groupsWithSizes(2, 2), "D9"))
+        assertNull(dayHeaderIndex(emptyList(), "D0"))
+    }
 }

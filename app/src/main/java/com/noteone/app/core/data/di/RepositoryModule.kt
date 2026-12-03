@@ -12,8 +12,6 @@ import com.noteone.app.core.data.repository.BookRepository
 import com.noteone.app.core.data.repository.BookRepositoryImpl
 import com.noteone.app.core.data.repository.CategoryRepository
 import com.noteone.app.core.data.repository.CategoryRepositoryImpl
-import com.noteone.app.core.data.repository.QuickActionRepository
-import com.noteone.app.core.data.repository.QuickActionRepositoryImpl
 import com.noteone.app.core.data.repository.SettingsRepository
 import com.noteone.app.core.data.repository.SettingsRepositoryImpl
 import com.noteone.app.core.data.repository.TransactionRepository
@@ -45,10 +43,6 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindCategoryRepository(impl: CategoryRepositoryImpl): CategoryRepository
-
-    @Binds
-    @Singleton
-    abstract fun bindQuickActionRepository(impl: QuickActionRepositoryImpl): QuickActionRepository
 
     @Binds
     @Singleton

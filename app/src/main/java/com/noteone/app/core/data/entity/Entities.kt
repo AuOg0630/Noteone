@@ -6,6 +6,7 @@
 
 package com.noteone.app.core.data.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -72,6 +73,10 @@ data class TransactionEntity(
     val recognizedText: String? = null,
 )
 
+/**
+ * 分类。v1.8 起**分类本身就是快捷按钮**：`quick_actions` 表已删除，
+ * 「常用」只是分类上的一个标记位 [pinned]，不再有「按钮 → 所属分类」这层间接关系。
+ */
 @Entity(tableName = "categories")
 data class CategoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -82,14 +87,17 @@ data class CategoryEntity(
     val sortOrder: Int,
     val isBuiltin: Boolean,
     val archived: Boolean = false,
-)
-
-@Entity(tableName = "quick_actions")
-data class QuickActionEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val label: String,
-    val categoryId: Long,
-    val direction: Int,
-    val sortOrder: Int,
-    val archived: Boolean = false,
+    /**
+     * 是否出现在快捷区（记账页悬浮面板的快捷按钮行、汇总页的分类筛选行等）。
+     *
+     * 已有独立 `sortOrder`，所以快捷区**不需要第二套顺序**：`pinned` 项按
+     * `sortOrder` 升序排出来就是快捷区顺序。反过来「排序只在分类管理页做」，
+     * 不会出现两处顺序互相打架。
+     *
+     * `defaultValue` 必须写上：`ALTER TABLE ... ADD COLUMN ... DEFAULT 0` 的迁移
+     * 会让实际表带上这个默认值，而 Room 打开数据库时会逐列比对期望结构，
+     * 少了这一句就会报「迁移不正确」。
+     */
+    @ColumnInfo(defaultValue = "0")
+    val pinned: Boolean = false,
 )

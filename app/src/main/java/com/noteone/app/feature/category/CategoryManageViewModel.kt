@@ -41,12 +41,15 @@ sealed interface CategoryManageEvent {
 }
 
 /**
- * 分类管理页（任务书 §4）的 ViewModel。
+ * 分类管理页的 ViewModel。
  *
- * 三条不能违反的语义：
- * 1. **删除 = 归档**（`archived = true`），永不物理删除，历史记录仍能显示原分类名与色点；
- * 2. 改名后历史记录同步显示新名字（记录只存 `categoryId`，改名天然生效）；
- * 3. 内置分类可以归档，但不可物理删除——本项目根本没有物理删除的入口。
+ * 三种「让分类消失」的语义，别混：
+ * 1. **移出快捷区**（[setPinned] false）：分类还在，只是不显示在快捷区；
+ * 2. **归档**（[archive]）：分类不再出现在记账页与快捷区，但历史记录仍显示原分类名与色点，
+ *    随时可以恢复。这是给「暂时不用了」准备的；
+ * 3. **删除**（[delete]）：行被抹掉，手上的记录摘成「未分类」。这是给「真不要了」准备的。
+ *
+ * 改名后历史记录同步显示新名字（记录只存 `categoryId`，改名天然生效）。
  */
 @HiltViewModel
 class CategoryManageViewModel @Inject constructor(
@@ -92,8 +95,8 @@ class CategoryManageViewModel @Inject constructor(
 
     // ------------------------------------------------------------------ 写操作
 
-    fun add(name: String, direction: Int, colorKey: String) {
-        write { categoryRepository.add(name, direction, colorKey) }
+    fun add(name: String, direction: Int, colorKey: String, pinned: Boolean = false) {
+        write { categoryRepository.add(name, direction, colorKey, pinned) }
     }
 
     fun rename(id: Long, name: String) {
@@ -104,7 +107,12 @@ class CategoryManageViewModel @Inject constructor(
         write { categoryRepository.setColor(id, colorKey) }
     }
 
-    /** 删除 = 归档。 */
+    /** 加入 / 移出快捷区。 */
+    fun setPinned(id: Long, pinned: Boolean) {
+        write { categoryRepository.setPinned(id, pinned) }
+    }
+
+    /** 归档：历史记录仍显示原分类名。 */
     fun archive(id: Long) {
         write { categoryRepository.setArchived(id, true) }
     }
@@ -113,11 +121,17 @@ class CategoryManageViewModel @Inject constructor(
         write { categoryRepository.setArchived(id, false) }
     }
 
+    /** 真删除：分类行抹掉，记录转未分类。调用前必须已经二次确认。 */
+    fun delete(id: Long) {
+        write { categoryRepository.delete(id) }
+    }
+
     /**
      * 拖拽排序落位。
      *
      * 只把**当前分区**的 id 按新顺序传下去：支出与收入两边的 `sortOrder` 各自独立编号，
-     * 混在一起传会把另一侧的顺序也覆盖掉。
+     * 混在一起传会把另一侧的顺序也覆盖掉。快捷区的顺序也跟着这份 `sortOrder` 走，
+     * 所以**排序只在这里做，快捷区没有第二套顺序**。
      */
     fun move(from: Int, to: Int) {
         val current = uiState.value.categories

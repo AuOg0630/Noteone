@@ -12,11 +12,9 @@ import com.noteone.app.core.data.db.DatabaseInitializer
 import com.noteone.app.core.data.mapper.toBooks
 import com.noteone.app.core.data.mapper.toCategories
 import com.noteone.app.core.data.mapper.toEntity
-import com.noteone.app.core.data.mapper.toQuickActions
 import com.noteone.app.core.data.mapper.toTransactions
 import com.noteone.app.core.data.model.Book
 import com.noteone.app.core.data.model.Category
-import com.noteone.app.core.data.model.QuickAction
 import com.noteone.app.core.data.model.Transaction
 import kotlinx.coroutines.flow.first
 import javax.inject.Inject
@@ -26,13 +24,15 @@ import javax.inject.Singleton
  * 全量数据快照。字段名与数据库列名一致，直接对应 `05_设置与管理页.md` §6.1 的 JSON 结构。
  *
  * 包含已软删除的记录（`deletedAt` 一并带出），保证备份是完整的。
+ *
+ * v1.8 起不再有 `quickActions` 一栏：快捷按钮就是分类（[Category.pinned]），
+ * 随 `categories` 一起进出。
  */
 data class BackupSnapshot(
     val version: Int = BackupRepository.CURRENT_VERSION,
     val exportedAt: Long,
     val books: List<Book>,
     val categories: List<Category>,
-    val quickActions: List<QuickAction>,
     val transactions: List<Transaction>,
 )
 
@@ -54,14 +54,19 @@ interface BackupRepository {
     suspend fun restore(snapshot: BackupSnapshot)
 
     /**
-     * 清空所有数据并重建默认账本与内置分类 / 快捷按钮（规范 §6.3）。
+     * 清空所有数据并重建默认账本与内置分类（规范 §6.3）。
      * 效果等同首次启动。
      */
     suspend fun clearAll()
 
     companion object {
-        /** 当前支持的备份格式版本。更大的版本号来自更新版本，应拒绝导入。 */
-        const val CURRENT_VERSION = 1
+        /**
+         * 当前支持的备份格式版本。更大的版本号来自更新版本，应拒绝导入。
+         *
+         * - 1：v1.7 及更早，含 `quickActions` 一栏
+         * - 2：v1.8 起，快捷按钮并入 `categories[].pinned`
+         */
+        const val CURRENT_VERSION = 2
     }
 }
 
@@ -73,15 +78,14 @@ class BackupRepositoryImpl @Inject constructor(
 ) : BackupRepository {
 
     override suspend fun snapshot(): BackupSnapshot = database.withTransaction {
-        // 四次查询必须在**同一个事务**里：否则导出期间只要有一次并发写入
-        // （启动期清理、磁贴/快捷面板插入、别处新建账本），就会做出
+        // 三次查询必须在**同一个事务**里：否则导出期间只要有一次并发写入
+        // （启动期清理、悬浮面板插入、别处新建账本），就会做出
         // 「transactions.bookId 指向 books 里不存在的账本」这种不一致快照 ——
         // 这份备份将来导入时会撞上外键 RESTRICT 整体回滚，用户只看到「导入失败」。
         BackupSnapshot(
             exportedAt = System.currentTimeMillis(),
             books = database.bookDao().observeAllIncludingArchived().first().toBooks(),
             categories = database.categoryDao().observeAllIncludingArchived().first().toCategories(),
-            quickActions = database.quickActionDao().observeAllIncludingArchived().first().toQuickActions(),
             transactions = database.transactionDao().getAllIncludingDeleted().toTransactions(),
         )
     }
@@ -93,14 +97,12 @@ class BackupRepositoryImpl @Inject constructor(
         database.withTransaction {
             // 先清空再写入，顺序必须是「子表 → 父表」，否则外键 RESTRICT 会拦下来
             database.transactionDao().deleteAll()
-            database.quickActionDao().deleteAll()
             database.categoryDao().deleteAll()
             database.bookDao().deleteAll()
 
             // 恢复顺序必须是「父表 → 子表」
             database.bookDao().insertAll(snapshot.books.map { it.toEntity() })
             database.categoryDao().upsertAll(snapshot.categories.map { it.toEntity() })
-            database.quickActionDao().upsertAll(snapshot.quickActions.map { it.toEntity() })
             database.transactionDao().insertAll(snapshot.transactions.map { it.toEntity() })
 
             // 一个账本都没有的备份（异常文件）→ 立刻补默认账本，避免 App 处于无账本状态
@@ -113,7 +115,6 @@ class BackupRepositoryImpl @Inject constructor(
     override suspend fun clearAll() {
         database.withTransaction {
             database.transactionDao().deleteAll()
-            database.quickActionDao().deleteAll()
             database.categoryDao().deleteAll()
             database.bookDao().deleteAll()
             databaseInitializer.rebuildDefaults()

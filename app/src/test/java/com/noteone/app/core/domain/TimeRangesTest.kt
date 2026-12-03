@@ -88,13 +88,27 @@ class TimeRangesTest {
     }
 
     @Test
-    fun `近3月 - 9月2日从7月1日开始`() {
+    fun `最近7天 - 9月2日从8月27日开始且正好7天`() {
         val today = days("2026-09-02")
 
-        val range = TimeRanges.resolve(TimeRange.Last3Months, today, zone)
+        val range = TimeRanges.resolve(TimeRange.Last7Days, today, zone)
 
-        assertEquals(startMs("2026-07-01"), range.first)
+        assertEquals(startMs("2026-08-27"), range.first)
         assertEquals(endMs("2026-09-02"), range.last)
+        assertEquals(7, TimeRanges.daysOf(range, zone))
+    }
+
+    @Test
+    fun `最近30天 - 9月2日从8月4日开始且正好30天`() {
+        val today = days("2026-09-02")
+
+        val range = TimeRanges.resolve(TimeRange.Last30Days, today, zone)
+
+        assertEquals(startMs("2026-08-04"), range.first)
+        assertEquals(endMs("2026-09-02"), range.last)
+        assertEquals(30, TimeRanges.daysOf(range, zone))
+        // 这就是原来「近 3 月」被误当成的东西：是真的 30 天，不是自然月
+        assertNotEquals(startMs("2026-07-01"), range.first)
     }
 
     @Test
@@ -139,8 +153,9 @@ class TimeRangesTest {
 
         listOf(
             TimeRange.ThisWeek,
+            TimeRange.Last7Days,
             TimeRange.ThisMonth,
-            TimeRange.Last3Months,
+            TimeRange.Last30Days,
             TimeRange.ThisYear,
         ).forEach { preset ->
             assertEquals("$preset 的结束时间应为今天的最后一刻", expectedEnd, TimeRanges.resolve(preset, today, zone).last)
@@ -210,12 +225,22 @@ class TimeRangesTest {
     }
 
     @Test
-    fun `上一个周期 - 近3月是上一个完整的3个自然月`() {
+    fun `上一个周期 - 最近7天的上一个窗口是紧挨着的前7天`() {
         val today = days("2026-09-02")
 
-        val previous = TimeRanges.previous(TimeRange.Last3Months, today, zone)!!
+        val previous = TimeRanges.previous(TimeRange.Last7Days, today, zone)!!
 
-        assertEquals(startMs("2026-06-01"), previous.first)
-        assertEquals(endMs("2026-08-31"), previous.last)
+        assertEquals(startMs("2026-08-20"), previous.first)
+        assertEquals(endMs("2026-08-26"), previous.last)
+    }
+
+    @Test
+    fun `上一个周期 - 最近30天的上一个窗口是紧挨着的前30天`() {
+        val today = days("2026-09-02")
+
+        val previous = TimeRanges.previous(TimeRange.Last30Days, today, zone)!!
+
+        assertEquals(startMs("2026-07-05"), previous.first)
+        assertEquals(endMs("2026-08-03"), previous.last)
     }
 }

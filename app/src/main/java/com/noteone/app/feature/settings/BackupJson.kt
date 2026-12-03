@@ -9,7 +9,6 @@ package com.noteone.app.feature.settings
 import com.noteone.app.core.common.DateFormats
 import com.noteone.app.core.data.model.Book
 import com.noteone.app.core.data.model.Category
-import com.noteone.app.core.data.model.QuickAction
 import com.noteone.app.core.data.model.Transaction
 import com.noteone.app.core.data.repository.BackupRepository
 import com.noteone.app.core.data.repository.BackupSnapshot
@@ -40,10 +39,13 @@ sealed interface BackupParseResult {
  *
  * 结构照 `05_设置与管理页.md` §6.1：
  * ```
- * { "version":1, "exportedAt":…, "books":[…], "categories":[…],
- *   "quickActions":[…], "transactions":[…] }
+ * { "version":2, "exportedAt":…, "books":[…], "categories":[…], "transactions":[…] }
  * ```
  * 字段名与数据库列名逐字一致，`deletedAt` 也一并导出（备份必须是完整的）。
+ *
+ * **v2 的变化**：`quickActions` 一栏没有了——快捷按钮就是分类，存在
+ * `categories[].pinned` 里。v1 的老备份仍然能导回来：解码时把 `quickActions`
+ * 里未归档的那些按钮所指向的分类标记成常用，见 [applyLegacyQuickActions]。
  *
  * **为什么自己写 JSON**：`org.json` 在 Android 运行时可用，但在 JVM 单测里是桩实现
  * （调用即抛 `Stub!`），而这段逻辑恰恰是最需要单测的部分——版本判定、转义、损坏文件识别。
@@ -68,9 +70,6 @@ object BackupJson {
         append(',')
         append("\"categories\":")
         append(snapshot.categories.joinToString(",", "[", "]") { categoryJson(it) })
-        append(',')
-        append("\"quickActions\":")
-        append(snapshot.quickActions.joinToString(",", "[", "]") { quickActionJson(it) })
         append(',')
         append("\"transactions\":")
         append(snapshot.transactions.joinToString(",", "[", "]") { transactionJson(it) })
@@ -97,18 +96,8 @@ object BackupJson {
         append("\"colorKey\":").append(string(category.colorKey)).append(',')
         append("\"sortOrder\":").append(category.sortOrder).append(',')
         append("\"isBuiltin\":").append(category.isBuiltin).append(',')
-        append("\"archived\":").append(category.archived)
-        append('}')
-    }
-
-    private fun quickActionJson(action: QuickAction): String = buildString {
-        append('{')
-        append("\"id\":").append(action.id).append(',')
-        append("\"label\":").append(string(action.label)).append(',')
-        append("\"categoryId\":").append(action.categoryId).append(',')
-        append("\"direction\":").append(action.direction).append(',')
-        append("\"sortOrder\":").append(action.sortOrder).append(',')
-        append("\"archived\":").append(action.archived)
+        append("\"archived\":").append(category.archived).append(',')
+        append("\"pinned\":").append(category.pinned)
         append('}')
     }
 
@@ -165,20 +154,45 @@ object BackupJson {
         val exportedAt = rootMap.long("exportedAt") ?: return BackupParseResult.Corrupted
         val books = rootMap.list("books") { toBook(it) } ?: return BackupParseResult.Corrupted
         val categories = rootMap.list("categories") { toCategory(it) } ?: return BackupParseResult.Corrupted
-        val quickActions = rootMap.list("quickActions") { toQuickAction(it) } ?: return BackupParseResult.Corrupted
         val transactions = rootMap.list("transactions") { toTransaction(it) }
             ?: return BackupParseResult.Corrupted
+
+        // v1 备份里的「快捷按钮」一栏已经没有对应实体：把它们指向的分类标成常用。
+        // 缺这一栏（v2）或整栏为空（v1 老文件）都按「没有快捷按钮」处理，不算损坏。
+        val restoredCategories = rootMap.list("quickActions") { toQuickAction(it) }
+            ?.let { legacy -> applyLegacyQuickActions(categories, legacy) }
+            ?: categories
 
         return BackupParseResult.Success(
             BackupSnapshot(
                 version = version,
                 exportedAt = exportedAt,
                 books = books,
-                categories = categories,
-                quickActions = quickActions,
+                categories = restoredCategories,
                 transactions = transactions,
             ),
         )
+    }
+
+    /**
+     * v1 → v2：把老备份里未归档、且指向未归档分类的快捷按钮，合并成分类上的
+     * `pinned = true`。
+     *
+     * 按钮自己的名字（比如「早餐」指向「餐饮」）没有地方放，丢弃——与数据库迁移
+     * 保持同一套口径：合并后快捷区显示的是分类名。
+     */
+    private fun applyLegacyQuickActions(
+        categories: List<Category>,
+        quickActions: List<LegacyQuickAction>,
+    ): List<Category> {
+        val pinnedIds = quickActions
+            .filter { !it.archived }
+            .map { it.categoryId }
+            .toSet()
+        if (pinnedIds.isEmpty()) return categories
+        return categories.map { category ->
+            if (category.id in pinnedIds && !category.archived) category.copy(pinned = true) else category
+        }
     }
 
     // ------------------------------------------------------------------ 行解析
@@ -201,16 +215,17 @@ object BackupJson {
         sortOrder = row.long("sortOrder")?.toInt() ?: return null,
         isBuiltin = row.flag("isBuiltin") ?: return null,
         archived = row.flag("archived") ?: false,
+        // v1 备份没有这一列，缺省为「不在快捷区」
+        pinned = row.flag("pinned") ?: false,
     )
 
-    private fun toQuickAction(row: Map<*, *>): QuickAction? = QuickAction(
-        id = row.long("id") ?: return null,
-        label = row.text("label") ?: return null,
+    /** v1 备份里的快捷按钮行。只用于把旧数据翻译成分类上的 `pinned`。 */
+    private fun toQuickAction(row: Map<*, *>): LegacyQuickAction? = LegacyQuickAction(
         categoryId = row.long("categoryId") ?: return null,
-        direction = row.long("direction")?.toInt() ?: return null,
-        sortOrder = row.long("sortOrder")?.toInt() ?: return null,
         archived = row.flag("archived") ?: false,
     )
+
+    private data class LegacyQuickAction(val categoryId: Long, val archived: Boolean)
 
     /**
      * 记录行。`Transaction` 的模型层对 `createdAt` / `updatedAt` / `currency` /
@@ -246,6 +261,13 @@ object BackupJson {
         return result
     }
 
+    /**
+     * 只接受**整数**。
+     *
+     * [JsonReader.readNumber] 对「小数」和「超出 Long 精度」的整数都会退回 Double；
+     * 老写法直接 `toLong()` 会把 `1.5`、`12345678901234567890` 静默截断/饱和成合法 Long
+     * 照常导入（id、amountCents、时间戳全在受害范围内）。这里让它们走到「类型不符 → 文件已损坏」。
+     */
     /**
      * 只接受**整数**。
      *

@@ -9,24 +9,25 @@ package com.noteone.app.feature.settings
 import com.noteone.app.core.data.model.Book
 import com.noteone.app.core.data.model.Category
 import com.noteone.app.core.data.model.Direction
-import com.noteone.app.core.data.model.QuickAction
 import com.noteone.app.core.data.model.Transaction
 import com.noteone.app.core.data.model.TransactionSource
 import com.noteone.app.core.data.repository.BackupRepository
 import com.noteone.app.core.data.repository.BackupSnapshot
 import com.noteone.app.core.design.SemanticKeys
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * JSON 备份的序列化测试。
  *
- * 重点覆盖四类最容易做错的地方：
+ * 重点覆盖五类最容易做错的地方：
  * 1. 转义（备注里可能有引号、逗号、换行）；
  * 2. `null` 字段（未分类的 `categoryId`、未删除的 `deletedAt`、没识别到文本的 `recognizedText`）；
  * 3. 软删除记录必须一起导出（备份是完整的，否则恢复会丢「还能撤销的删除」）；
- * 4. 版本判定与损坏识别——这两种失败的处理方式完全不同（拒绝导入 vs 提示文件损坏）。
+ * 4. 版本判定与损坏识别——这两种失败的处理方式完全不同（拒绝导入 vs 提示文件损坏）；
+ * 5. **v1 老备份要能导回来**：`quickActions` 一栏已经不存在，得翻译成分类上的 `pinned`。
  */
 class BackupJsonTest {
 
@@ -36,13 +37,9 @@ class BackupJsonTest {
     )
 
     private val categories = listOf(
-        Category(1L, "餐饮", 0, SemanticKeys.Red, 0, isBuiltin = true, archived = false),
+        Category(1L, "餐饮", 0, SemanticKeys.Red, 0, isBuiltin = true, archived = false, pinned = true),
         Category(2L, "交通", 0, SemanticKeys.Blue, 1, isBuiltin = true, archived = true),
-    )
-
-    private val quickActions = listOf(
-        QuickAction(1L, "午餐", 1L, Direction.Expense, 0, archived = false),
-        QuickAction(2L, "生活费", 9L, Direction.Income, 1, archived = false),
+        Category(9L, "生活费", 1, SemanticKeys.Green, 0, isBuiltin = true, archived = false, pinned = true),
     )
 
     private val transactions = listOf(
@@ -84,7 +81,6 @@ class BackupJsonTest {
         exportedAt = 1759_150_000_000L,
         books = books,
         categories = categories,
-        quickActions = quickActions,
         transactions = transactions,
     )
 
@@ -129,12 +125,18 @@ class BackupJsonTest {
     fun `字段名与数据库列名一致`() {
         val text = BackupJson.encode(snapshot())
         listOf(
-            "version", "exportedAt", "books", "categories", "quickActions", "transactions",
+            "version", "exportedAt", "books", "categories", "transactions",
             "colorKey", "isDefault", "sortOrder", "amountCents", "occurredAt", "updatedAt",
-            "deletedAt", "recognizedText", "categoryId", "isBuiltin", "currency", "label",
+            "deletedAt", "recognizedText", "categoryId", "isBuiltin", "currency", "pinned",
         ).forEach { key ->
             assertTrue("缺少字段 $key", text.contains("\"$key\""))
         }
+    }
+
+    @Test
+    fun `v2 不再导出 quickActions 一栏`() {
+        val text = BackupJson.encode(snapshot())
+        assertFalse(text.contains("\"quickActions\""))
     }
 
     @Test
@@ -144,7 +146,6 @@ class BackupJsonTest {
             exportedAt = 0L,
             books = emptyList(),
             categories = emptyList(),
-            quickActions = emptyList(),
             transactions = emptyList(),
         )
         val decoded = decodedSnapshot(BackupJson.encode(empty))
@@ -157,6 +158,53 @@ class BackupJsonTest {
         assertEquals(snapshot(), decodedSnapshot(text))
     }
 
+    // ------------------------------------------------------------------ v1 老备份
+
+    /** v1 格式：含 `quickActions` 一栏，分类上没有 `pinned`。 */
+    private val v1Text = """
+        {"version":1,"exportedAt":1759150000000,
+         "books":[{"id":1,"name":"我的账本","colorKey":"stone","sortOrder":0,"isDefault":true,"archived":false,"createdAt":1759000000000}],
+         "categories":[
+           {"id":1,"name":"餐饮","direction":0,"colorKey":"red","sortOrder":0,"isBuiltin":true,"archived":false},
+           {"id":2,"name":"交通","direction":0,"colorKey":"blue","sortOrder":1,"isBuiltin":true,"archived":false},
+           {"id":3,"name":"娱乐","direction":0,"colorKey":"purple","sortOrder":2,"isBuiltin":true,"archived":false}
+         ],
+         "quickActions":[
+           {"id":1,"label":"午餐","categoryId":1,"direction":0,"sortOrder":0,"archived":false},
+           {"id":2,"label":"地铁公交","categoryId":2,"direction":0,"sortOrder":1,"archived":true}
+         ],
+         "transactions":[]}
+    """.trimIndent()
+
+    @Test
+    fun `v1 备份能导入并落到当前格式`() {
+        val decoded = decodedSnapshot(v1Text)
+        assertEquals(3, decoded.categories.size)
+        assertEquals(1, decoded.version)
+    }
+
+    @Test
+    fun `v1 里未归档的快捷按钮变成分类的常用标记`() {
+        val decoded = decodedSnapshot(v1Text)
+        val byName = decoded.categories.associateBy { it.name }
+
+        assertTrue("餐饮应被标成常用", byName.getValue("餐饮").pinned)
+        assertFalse("娱乐没被任何按钮指向，不该变常用", byName.getValue("娱乐").pinned)
+        assertFalse("存档的按钮不该把分类标成常用", byName.getValue("交通").pinned)
+    }
+
+    @Test
+    fun `v1 缺少快捷按钮一栏时全部按非常用处理`() {
+        val text = """
+            {"version":1,"exportedAt":1,
+             "books":[],
+             "categories":[{"id":1,"name":"餐饮","direction":0,"colorKey":"red","sortOrder":0,"isBuiltin":true,"archived":false}],
+             "transactions":[]}
+        """.trimIndent()
+        val decoded = decodedSnapshot(text)
+        assertFalse(decoded.categories.single().pinned)
+    }
+
     // ------------------------------------------------------------------ 失败路径
 
     @Test
@@ -167,8 +215,8 @@ class BackupJsonTest {
 
     @Test
     fun `版本号非法视为损坏`() {
-        assertTrue(BackupJson.decode("""{"version":0,"exportedAt":1,"books":[],"categories":[],"quickActions":[],"transactions":[]}""") is BackupParseResult.Corrupted)
-        assertTrue(BackupJson.decode("""{"version":"1","exportedAt":1,"books":[],"categories":[],"quickActions":[],"transactions":[]}""") is BackupParseResult.Corrupted)
+        assertTrue(BackupJson.decode("""{"version":0,"exportedAt":1,"books":[],"categories":[],"transactions":[]}""") is BackupParseResult.Corrupted)
+        assertTrue(BackupJson.decode("""{"version":"1","exportedAt":1,"books":[],"categories":[],"transactions":[]}""") is BackupParseResult.Corrupted)
     }
 
     @Test
@@ -190,7 +238,7 @@ class BackupJsonTest {
         val text = """
             {"version":1,"exportedAt":1,
              "books":[{"id":1,"colorKey":"stone","sortOrder":0,"isDefault":true,"archived":false,"createdAt":1}],
-             "categories":[],"quickActions":[],"transactions":[]}
+             "categories":[],"transactions":[]}
         """.trimIndent()
         assertTrue(BackupJson.decode(text) is BackupParseResult.Corrupted)
     }
@@ -200,7 +248,7 @@ class BackupJsonTest {
         val text = """
             {"version":1,"exportedAt":1,
              "books":[{"id":1,"name":"我的账本","colorKey":"stone","sortOrder":"0","isDefault":true,"archived":false,"createdAt":1}],
-             "categories":[],"quickActions":[],"transactions":[]}
+             "categories":[],"transactions":[]}
         """.trimIndent()
         assertTrue(BackupJson.decode(text) is BackupParseResult.Corrupted)
     }

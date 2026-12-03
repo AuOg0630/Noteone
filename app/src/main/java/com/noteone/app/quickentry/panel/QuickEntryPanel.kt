@@ -58,7 +58,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.noteone.app.R
 import com.noteone.app.core.data.model.Category
-import com.noteone.app.core.data.model.QuickAction
 import com.noteone.app.core.design.AppColor
 import com.noteone.app.core.design.AppTheme
 import com.noteone.app.core.design.AppType
@@ -68,9 +67,9 @@ import com.noteone.app.core.design.SemanticColor
 import com.noteone.app.core.design.SemanticKeys
 import com.noteone.app.core.design.Space
 import com.noteone.app.core.design.component.AmountKeypad
+import com.noteone.app.core.design.component.CategoryChip
 import com.noteone.app.core.design.component.DirectionToggle
 import com.noteone.app.core.design.component.PrimaryButton
-import com.noteone.app.core.design.component.QuickActionChip
 import com.noteone.app.core.design.component.SelectionChip
 import com.noteone.app.core.design.component.formatMoneyText
 import com.noteone.app.core.design.icon.AppIcons
@@ -108,9 +107,11 @@ data class QuickEntryPanelState(
     val candidates: List<AmountCandidate> = emptyList(),
     /** 当前预填的候选下标，`-1` 表示用户自己敲的、不是候选。 */
     val selectedCandidateIndex: Int = -1,
-    val quickActions: List<QuickAction> = emptyList(),
-    /** 当前方向可用的分类，用于取快捷按钮的颜色。 */
-    val categoryById: Map<Long, Category> = emptyMap(),
+    /**
+     * 快捷区分类（`pinned` 且未归档）。v1.8 起快捷按钮就是分类本身，
+     * 所以这里直接拿分类，颜色也从同一个对象上取。
+     */
+    val quickCategories: List<Category> = emptyList(),
     val selectedCategoryId: Long? = null,
     val keypadExpanded: Boolean = false,
     val message: PanelMessage? = null,
@@ -147,7 +148,7 @@ fun QuickEntryPanel(
     onBackspace: () -> Unit,
     onToggleKeypad: () -> Unit,
     onCandidateSelect: (Int) -> Unit,
-    onQuickActionSelect: (QuickAction) -> Unit,
+    onQuickCategorySelect: (Category) -> Unit,
     onNoteChange: (String) -> Unit,
     onNoteFocusChange: (Boolean) -> Unit,
     onDragBy: (Float, Float) -> Unit,
@@ -218,14 +219,13 @@ fun QuickEntryPanel(
             )
         }
 
-        // ⑤ 分类快捷按钮横滑行
-        if (state.quickActions.isNotEmpty()) {
+        // ⑤ 快捷区分类横滑行
+        if (state.quickCategories.isNotEmpty()) {
             Spacer(modifier = Modifier.height(Space.M))
-            QuickActionRow(
-                quickActions = state.quickActions,
-                categoryById = state.categoryById,
+            QuickCategoryRow(
+                categories = state.quickCategories,
                 selectedCategoryId = state.selectedCategoryId,
-                onSelect = onQuickActionSelect,
+                onSelect = onQuickCategorySelect,
             )
         }
 
@@ -353,21 +353,25 @@ private fun CandidateRow(
     }
 }
 
-/** 分类快捷按钮横滑行。数据源与首页同源（`QuickActionRepository.observeActive()`），最多 8 个。 */
+/**
+ * 快捷区分类横滑行。数据源与汇总页分类筛选行同源（`CategoryRepository.observePinned()`）。
+ *
+ * v1.8 起这里显示的就是分类本身——不存在「按钮名 → 所属分类」的映射，
+ * 点一下 = 选中这个分类，方向也跟着分类走。
+ */
 @Composable
-private fun QuickActionRow(
-    quickActions: List<QuickAction>,
-    categoryById: Map<Long, Category>,
+private fun QuickCategoryRow(
+    categories: List<Category>,
     selectedCategoryId: Long?,
-    onSelect: (QuickAction) -> Unit,
+    onSelect: (Category) -> Unit,
 ) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.S)) {
-        items(items = quickActions, key = { it.id }) { action ->
-            QuickActionChip(
-                label = action.label,
-                colorKey = categoryById[action.categoryId]?.colorKey ?: SemanticKeys.Ink,
-                selected = action.categoryId == selectedCategoryId,
-                onClick = { onSelect(action) },
+        items(items = categories, key = { it.id }) { category ->
+            CategoryChip(
+                name = category.name,
+                colorKey = category.colorKey,
+                selected = category.id == selectedCategoryId,
+                onClick = { onSelect(category) },
             )
         }
     }
@@ -452,10 +456,11 @@ private fun NoteRow(
 
 // ---------------------------------------------------------------------- Preview
 
-private fun previewCategories(): Map<Long, Category> = listOf(
-    Category(1, "餐饮", 0, SemanticKeys.Red, 0, true, false),
-    Category(2, "生活费", 1, SemanticKeys.Green, 0, true, false),
-).associateBy { it.id }
+private fun previewQuickCategories(): List<Category> = listOf(
+    Category(1, "餐饮", 0, SemanticKeys.Red, 0, true, false, pinned = true),
+    Category(2, "交通", 0, SemanticKeys.Blue, 1, true, false, pinned = true),
+    Category(3, "生活费", 1, SemanticKeys.Green, 0, true, false, pinned = true),
+)
 
 @Preview(name = "悬浮面板 / 多候选", showBackground = true, backgroundColor = 0xFF9E9E9E)
 @Composable
@@ -470,11 +475,7 @@ private fun QuickEntryPanelPreview() {
                         AmountCandidate(200, "2.00", false, true, 1, 460),
                     ),
                     selectedCandidateIndex = 0,
-                    quickActions = listOf(
-                        QuickAction(1, "午餐", 1, 0, 0, false),
-                        QuickAction(2, "地铁公交", 1, 0, 1, false),
-                    ),
-                    categoryById = previewCategories(),
+                    quickCategories = previewQuickCategories(),
                     selectedCategoryId = 1L,
                 ),
                 onDirectionChange = {},
@@ -482,7 +483,7 @@ private fun QuickEntryPanelPreview() {
                 onBackspace = {},
                 onToggleKeypad = {},
                 onCandidateSelect = {},
-                onQuickActionSelect = {},
+                onQuickCategorySelect = {},
                 onNoteChange = {},
                 onNoteFocusChange = {},
                 onDragBy = { _, _ -> },
@@ -502,8 +503,7 @@ private fun QuickEntryPanelDegradedPreview() {
                 state = QuickEntryPanelState(
                     keypadExpanded = true,
                     message = PanelMessage("未识别到金额，请手动输入"),
-                    quickActions = listOf(QuickAction(1, "午餐", 1, 0, 0, false)),
-                    categoryById = previewCategories(),
+                    quickCategories = previewQuickCategories().take(1),
                     selectedCategoryId = 1L,
                 ),
                 onDirectionChange = {},
@@ -511,7 +511,7 @@ private fun QuickEntryPanelDegradedPreview() {
                 onBackspace = {},
                 onToggleKeypad = {},
                 onCandidateSelect = {},
-                onQuickActionSelect = {},
+                onQuickCategorySelect = {},
                 onNoteChange = {},
                 onNoteFocusChange = {},
                 onDragBy = { _, _ -> },

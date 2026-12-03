@@ -10,7 +10,7 @@ package com.noteone.app.navigation
  * 全部导航目的地。
  *
  * 前 4 个是顶级目的地（带底栏、切 Tab 不做返回栈）；
- * 后 3 个是二级页面（从设置页进入、**不带底栏**、左上角返回）。
+ * 后 2 个是二级页面（从设置页进入、**不带底栏**、左上角返回）。
  *
  * 路径字符串一旦冻结不要改，否则 `AppNavHost` 与底栏会同时失联。
  */
@@ -28,15 +28,13 @@ sealed class Route(val path: String) {
 
     data object CategoryManage : Route("category_manage")
 
-    data object QuickActionManage : Route("quick_action_manage")
-
     companion object {
 
         /** 带底栏的顶级目的地，顺序＝底栏从左到右的顺序。 */
         val topLevel: List<Route> = listOf(Record, Ledger, Report, Settings)
 
         /** 二级页面，不带底栏。 */
-        val secondary: List<Route> = listOf(BookManage, CategoryManage, QuickActionManage)
+        val secondary: List<Route> = listOf(BookManage, CategoryManage)
 
         fun isTopLevel(route: Route): Boolean = topLevel.contains(route)
 

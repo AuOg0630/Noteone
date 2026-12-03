@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -27,6 +28,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -43,6 +45,7 @@ import com.noteone.app.core.design.component.CategoryChip
 import com.noteone.app.core.design.component.PrimaryButton
 import com.noteone.app.core.design.component.SecondaryButton
 import com.noteone.app.core.design.component.TextToggleRow
+import com.noteone.app.feature.manage.AppSwitch
 import com.noteone.app.feature.manage.ColorDotPicker
 import com.noteone.app.feature.manage.NameField
 
@@ -53,13 +56,16 @@ private val CategoryGridMaxHeight = 240.dp
 private const val CATEGORY_COLUMNS = 3
 
 /**
- * 新建 / 编辑分类弹层（任务书 §4.2）。
+ * 新建 / 编辑分类弹层。
  *
- * 新建：名称 + 方向（支出 / 收入）+ 色点。
- * 编辑：名称 + 色点 + 「归档」入口。**方向不可改**——仓库没有改方向的接口，
- * 而且改方向会让已有的历史记录落到不该出现的方向里。
+ * 新建：名称 + 方向（支出 / 收入）+ 色点 + 是否放进快捷区。
+ * 编辑：名称 + 色点 + 快捷区开关 + 「归档」与「删除」两个出口。
  *
- * 删除 = 归档，且历史记录仍显示原分类名与色点，所以按钮文案是「归档」而不是「删除」。
+ * **方向不可改**——改方向会让已有的历史记录落到不该出现的方向里。
+ *
+ * 关于两个出口的区别（这是用户最容易困惑的地方，所以按钮文案必须区分开）：
+ * - **归档**：分类不再出现在记账页与快捷区，但历史记录仍显示原分类名与色点，可恢复；
+ * - **删除**：分类被抹掉，它名下的记录变成「未分类」。真的不要了才点这个。
  */
 @Composable
 fun CategoryEditorSheet(
@@ -67,13 +73,16 @@ fun CategoryEditorSheet(
     initialName: String,
     initialColorKey: String,
     initialDirection: Int,
-    onSave: (name: String, direction: Int, colorKey: String) -> Unit,
+    initialPinned: Boolean = false,
+    onSave: (name: String, direction: Int, colorKey: String, pinned: Boolean) -> Unit,
     onArchive: () -> Unit,
+    onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember { mutableStateOf(initialName) }
     var colorKey by remember { mutableStateOf(initialColorKey) }
     var direction by remember { mutableIntStateOf(initialDirection) }
+    var pinned by remember { mutableStateOf(initialPinned) }
 
     AppBottomSheet(onDismissRequest = onDismiss) {
         Text(
@@ -117,6 +126,30 @@ fun CategoryEditorSheet(
         Box(modifier = Modifier.height(Space.S))
         ColorDotPicker(selectedKey = colorKey, onSelect = { colorKey = it })
 
+        // 快捷区开关。v1.8 起「快捷按钮」不再是独立概念，这一项就是唯一的入口。
+        Box(modifier = Modifier.height(Space.L))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.settings_category_quick_label),
+                    style = AppType.Body,
+                    color = AppColor.Ink,
+                )
+                Box(modifier = Modifier.height(Space.XS))
+                Text(
+                    text = stringResource(R.string.settings_category_quick_note),
+                    style = AppType.Caption,
+                    color = AppColor.Faint,
+                )
+            }
+            Box(modifier = Modifier.width(Space.M))
+            AppSwitch(checked = pinned, onCheckedChange = { pinned = it })
+        }
+
         Box(modifier = Modifier.height(Space.XL))
         Row(horizontalArrangement = Arrangement.spacedBy(Space.M)) {
             SecondaryButton(
@@ -126,7 +159,7 @@ fun CategoryEditorSheet(
             )
             PrimaryButton(
                 text = stringResource(R.string.settings_save),
-                onClick = { onSave(name.trim(), direction, colorKey) },
+                onClick = { onSave(name.trim(), direction, colorKey, pinned) },
                 enabled = name.isNotBlank(),
                 modifier = Modifier.weight(1f),
             )
@@ -137,13 +170,20 @@ fun CategoryEditorSheet(
             SecondaryButton(
                 text = stringResource(R.string.settings_category_archive_action),
                 onClick = onArchive,
+            )
+            Box(modifier = Modifier.height(Space.S))
+            SecondaryButton(
+                text = stringResource(R.string.settings_delete),
+                onClick = onDelete,
                 contentColor = SemanticColor.of(SemanticKeys.Red).fg,
             )
         }
     }
 }
 
-/** 归档确认弹层。文案必须写清「已有记录仍会保留」（任务书 §4.3）。 */
+/**
+ * 归档确认弹层。文案必须写清「已有记录仍会保留原分类名」。
+ */
 @Composable
 fun CategoryArchiveSheet(
     categoryName: String,
@@ -179,10 +219,52 @@ fun CategoryArchiveSheet(
 }
 
 /**
+ * 删除确认弹层。**与归档的文案必须明显不同**：这里说清「记录会变成未分类」，
+ * 而且不可撤销。默认按钮是「取消」，删除是次按钮里的危险色——误触代价太大。
+ */
+@Composable
+fun CategoryDeleteSheet(
+    categoryName: String,
+    recordCount: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AppBottomSheet(onDismissRequest = onDismiss) {
+        Text(
+            text = stringResource(R.string.settings_category_delete_title, categoryName),
+            style = AppType.SectionTitle,
+            color = AppColor.Ink,
+        )
+        Box(modifier = Modifier.height(Space.S))
+        Text(
+            text = if (recordCount > 0) {
+                stringResource(R.string.settings_category_delete_body, recordCount)
+            } else {
+                stringResource(R.string.settings_category_delete_body_empty)
+            },
+            style = AppType.Body,
+            color = AppColor.Muted,
+        )
+        Box(modifier = Modifier.height(Space.XL))
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.M)) {
+            SecondaryButton(
+                text = stringResource(R.string.settings_cancel),
+                onClick = onDismiss,
+                modifier = Modifier.weight(1f),
+            )
+            PrimaryButton(
+                text = stringResource(R.string.settings_delete),
+                onClick = onConfirm,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/**
  * 分类选择网格：每行 3 个 `CategoryChip`，超出可滚。
  *
- * 快捷按钮的编辑弹层与「更多分类」这类场景共用；分类永远用「色点 + 文字」表达，
- * **不支持自定义图标**（用户已明确否定）。
+ * 分类永远用「色点 + 文字」表达，**不支持自定义图标**（用户已明确否定）。
  */
 @Composable
 fun CategoryChipGrid(

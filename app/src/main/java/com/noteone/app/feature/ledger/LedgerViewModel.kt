@@ -69,6 +69,13 @@ sealed interface LedgerEvent {
 
     /** 写入失败。 */
     data object SaveFailed : LedgerEvent
+
+    /**
+     * 从汇总页跳进来：请把 [date] 那一天的分组滚到视野里。
+     *
+     * 页面收到后先等列表把新数据画出来再滚，见 `LedgerScreen` 里的处理。
+     */
+    data class RevealDate(val date: LocalDate) : LedgerEvent
 }
 
 /**
@@ -145,6 +152,21 @@ class LedgerViewModel @Inject constructor(
 
     fun setFilter(target: LedgerFilter) {
         filter.value = target
+    }
+
+    /**
+     * 从汇总页「查看这一天的账单」跳转过来：切到目标日期所在月份、清掉筛选与搜索，
+     * 并发出 [LedgerEvent.RevealDate]，由页面把对应那一天的分组滚进视野。
+     *
+     * **必须一并清筛选**：用户此前可能筛着「支出」或在搜索，跳过去却看不到目标那天，
+     * 会以为跳错了。这里把页面恢复成「看这一天的全部记录」的状态。
+     */
+    fun focusDate(date: LocalDate) {
+        month.value = YearMonth.from(date)
+        filter.value = LedgerFilter.All
+        searchActive.value = false
+        searchQuery.value = ""
+        _events.tryEmit(LedgerEvent.RevealDate(date))
     }
 
     fun openSearch() {

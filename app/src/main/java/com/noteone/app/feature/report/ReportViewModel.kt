@@ -41,8 +41,13 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import javax.inject.Inject
 
-/** 时间范围 chip 的 5 个选项（规范 §5.3）。 */
-enum class ReportPreset { ThisWeek, ThisMonth, Last3Months, ThisYear, Custom }
+/**
+ * 时间范围 chip 的候选（规范 §5.3）。
+ *
+ * **哪些 chip 真的显示由用户决定**（设置里勾选），但 `enum` 保留全集：
+ * 隐藏只是不渲染，不改变「当前选中是哪一个」的取值范围。
+ */
+enum class ReportPreset { ThisWeek, Last7Days, ThisMonth, Last30Days, ThisYear, Custom }
 
 /** 汇总页的全部渲染状态。 */
 data class ReportUiState(
@@ -57,8 +62,18 @@ data class ReportUiState(
     /** 趋势图底部两端的日期标注，按粒度给出不同格式。 */
     val trendStartLabel: String = "",
     val trendEndLabel: String = "",
+    /**
+     * 趋势图的聚合粒度：≤ 31 天按日、> 31 天按月。
+     *
+     * 点开某根柱子时要用它决定弹层里说「这一天」还是「这个月」。
+     */
+    val granularity: Granularity = Granularity.DAILY,
+    /** 时间范围 chip 里要显示的项，按 `ReportPreset` 声明顺序。 */
+    val visiblePresets: List<ReportPreset> = ReportPreset.entries.toList(),
     /** 分类筛选行可选的分类（未归档、且可用于支出）。 */
     val filterCategories: List<Category> = emptyList(),
+    /** 分类筛选行**实际显示**的分类，是 [filterCategories] 按用户偏好过滤后的子集。 */
+    val visibleFilterCategories: List<Category> = emptyList(),
     val selectedCategoryIds: Set<Long> = emptySet(),
     val summary: ReportSummary = ReportSummary(),
     val slices: List<CategorySlice> = emptyList(),
@@ -145,6 +160,17 @@ class ReportViewModel @Inject constructor(
             .map { records -> Snapshot(request.range, resolved, request.categoryIds, records) }
     }
 
+    /** 汇总页可见性偏好。两项都是「空集合 = 全部显示」。 */
+    private data class Visibility(
+        val presetKeys: Set<String>,
+        val categoryIds: Set<Long>,
+    )
+
+    private val visibility: Flow<Visibility> = combine(
+        settingsRepository.reportPresets,
+        settingsRepository.reportCategoryIds,
+    ) { presets, categoryIds -> Visibility(presets, categoryIds) }
+
     /**
      * 本月预算进度。**独立于 [snapshot]**：口径固定「本自然月」，不跟页面上选的筛选走。
      *
@@ -171,7 +197,8 @@ class ReportViewModel @Inject constructor(
         snapshot,
         categoryRepository.observeAll(),
         budgetSnapshot,
-    ) { current, categories, budget -> buildState(current, categories, budget) }
+        visibility,
+    ) { current, categories, budget, visible -> buildState(current, categories, budget, visible) }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
@@ -187,11 +214,22 @@ class ReportViewModel @Inject constructor(
     fun selectPreset(preset: ReportPreset) {
         timeRange.value = when (preset) {
             ReportPreset.ThisWeek -> TimeRange.ThisWeek
+            ReportPreset.Last7Days -> TimeRange.Last7Days
             ReportPreset.ThisMonth -> TimeRange.ThisMonth
-            ReportPreset.Last3Months -> TimeRange.Last3Months
+            ReportPreset.Last30Days -> TimeRange.Last30Days
             ReportPreset.ThisYear -> TimeRange.ThisYear
             ReportPreset.Custom -> return
         }
+    }
+
+    /** 切换顶部 chip 行的显示项。传空集合 = 恢复默认（全部显示）。 */
+    fun setVisiblePresets(presets: Set<ReportPreset>) {
+        viewModelScope.launch { settingsRepository.setReportPresets(presets.map { it.name }.toSet()) }
+    }
+
+    /** 切换分类筛选行的显示项。传空集合 = 恢复默认（全部显示）。 */
+    fun setVisibleFilterCategories(ids: Set<Long>) {
+        viewModelScope.launch { settingsRepository.setReportCategoryIds(ids) }
     }
 
     /** 提交自定义范围。两端顺序反过来也能正确落库（`resolve()` 会归一化）。 */
@@ -241,11 +279,15 @@ class ReportViewModel @Inject constructor(
         current: Snapshot,
         categories: List<Category>,
         budget: BudgetSnapshot,
+        visible: Visibility,
     ): ReportUiState {
         val today = LocalDate.now()
         val start = TimeRanges.toLocalDate(current.resolved.first)
         val end = TimeRanges.toLocalDate(current.resolved.last)
         val granularity = ReportAggregator.granularityFor(current.resolved)
+        val filterCategories = categories.filter {
+            !it.archived && CategoryScope.matches(it.direction, Direction.Expense)
+        }
 
         return ReportUiState(
             loading = false,
@@ -259,9 +301,10 @@ class ReportViewModel @Inject constructor(
             rangeEnd = end,
             trendStartLabel = trendLabel(start, granularity),
             trendEndLabel = trendLabel(end, granularity),
-            filterCategories = categories.filter {
-                !it.archived && CategoryScope.matches(it.direction, Direction.Expense)
-            },
+            granularity = granularity,
+            visiblePresets = visiblePresets(visible.presetKeys),
+            filterCategories = filterCategories,
+            visibleFilterCategories = filterCategories.filter { it.id in visible.categoryIds },
             selectedCategoryIds = current.categoryIds,
             summary = ReportAggregator.summarize(
                 transactions = current.records,
@@ -279,10 +322,28 @@ class ReportViewModel @Inject constructor(
         )
     }
 
+    /**
+     * 偏好 key → 实际要显示的预设，**始终包含当前选中的那个**。
+     *
+     * 用户可以在设置里把「本周」藏起来，但如果他此刻正停在「本周」，
+     * 藏掉它等于页面上没有任何 chip 是选中态——所以选中的项强制补回，
+     * 且顺序仍按枚举声明顺序，不跳来跳去。
+     */
+    private fun visiblePresets(keys: Set<String>): List<ReportPreset> {
+        val chosen = if (keys.isEmpty()) {
+            ReportPreset.entries.toSet()
+        } else {
+            ReportPreset.entries.filter { it.name in keys }.toSet()
+        }
+        val withCurrent = chosen + presetOf(timeRange.value)
+        return ReportPreset.entries.filter { it in withCurrent }
+    }
+
     private fun presetOf(range: TimeRange): ReportPreset = when (range) {
         TimeRange.ThisWeek -> ReportPreset.ThisWeek
+        TimeRange.Last7Days -> ReportPreset.Last7Days
         TimeRange.ThisMonth -> ReportPreset.ThisMonth
-        TimeRange.Last3Months -> ReportPreset.Last3Months
+        TimeRange.Last30Days -> ReportPreset.Last30Days
         TimeRange.ThisYear -> ReportPreset.ThisYear
         is TimeRange.Custom -> ReportPreset.Custom
     }

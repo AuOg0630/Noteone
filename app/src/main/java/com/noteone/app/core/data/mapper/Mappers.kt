@@ -8,11 +8,9 @@ package com.noteone.app.core.data.mapper
 
 import com.noteone.app.core.data.entity.BookEntity
 import com.noteone.app.core.data.entity.CategoryEntity
-import com.noteone.app.core.data.entity.QuickActionEntity
 import com.noteone.app.core.data.entity.TransactionEntity
 import com.noteone.app.core.data.model.Book
 import com.noteone.app.core.data.model.Category
-import com.noteone.app.core.data.model.QuickAction
 import com.noteone.app.core.data.model.Transaction
 import com.noteone.app.core.data.model.TransactionDraft
 import com.noteone.app.core.data.seed.BuiltInData
@@ -47,20 +45,10 @@ internal fun CategoryEntity.toCategory() = Category(
     sortOrder = sortOrder,
     isBuiltin = isBuiltin,
     archived = archived,
+    pinned = pinned,
 )
 
 internal fun List<CategoryEntity>.toCategories(): List<Category> = map { it.toCategory() }
-
-internal fun QuickActionEntity.toQuickAction() = QuickAction(
-    id = id,
-    label = label,
-    categoryId = categoryId,
-    direction = direction,
-    sortOrder = sortOrder,
-    archived = archived,
-)
-
-internal fun List<QuickActionEntity>.toQuickActions(): List<QuickAction> = map { it.toQuickAction() }
 
 internal fun TransactionEntity.toTransaction() = Transaction(
     id = id,
@@ -153,13 +141,5 @@ internal fun Category.toEntity() = CategoryEntity(
     sortOrder = sortOrder,
     isBuiltin = isBuiltin,
     archived = archived,
-)
-
-internal fun QuickAction.toEntity() = QuickActionEntity(
-    id = id,
-    label = label,
-    categoryId = categoryId,
-    direction = direction,
-    sortOrder = sortOrder,
-    archived = archived,
+    pinned = pinned,
 )

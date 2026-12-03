@@ -33,6 +33,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.noteone.app.R
+import com.noteone.app.core.common.DateFormats
 import com.noteone.app.core.design.Space
 import com.noteone.app.core.design.component.AppScaffold
 import com.noteone.app.core.design.component.EmptyState
@@ -43,6 +44,7 @@ import com.noteone.app.export.defaultCsvFileName
 import com.noteone.app.navigation.Route
 import com.noteone.app.navigation.TabReselect
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 /** SAF 的 MIME 类型。系统文件选择器据此筛出可保存的位置。 */
 private const val CSV_MIME_TYPE = "text/csv"
@@ -61,6 +63,7 @@ private const val FAILURE_SNACKBAR_MS = 4_000L
 @Composable
 fun ReportScreen(
     modifier: Modifier = Modifier,
+    onOpenLedgerDay: (LocalDate) -> Unit = {},
     viewModel: ReportViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -71,8 +74,22 @@ fun ReportScreen(
     /** 是否正在选自定义范围。 */
     var showCustomRange by remember { mutableStateOf(false) }
 
+    /** 是否正在调整两行 chip 的显示项。 */
+    var showChips by remember { mutableStateOf(false) }
+
+    /** 趋势图里被点开的那根柱子；`null` = 没选中，图表按常规渲染。 */
+    var selectedBar by remember { mutableStateOf<TrendPoint?>(null) }
+
     /** 最近一次导出的目标位置，供失败后「重试」。 */
     var lastExportUri by remember { mutableStateOf<Uri?>(null) }
+
+    // 换了时间范围 / 分类筛选后，原来点开的柱子已经不在图上了，必须清掉，
+    // 否则弹层会显示一根当前图表里不存在的柱子
+    LaunchedEffect(state.trend) {
+        if (selectedBar != null && state.trend.none { it.startMs == selectedBar?.startMs }) {
+            selectedBar = null
+        }
+    }
 
     // 文案在 composable 作用域里取好：`stringResource` 不能在挂起块里调用
     val exportFailedText = stringResource(R.string.report_export_failed)
@@ -117,17 +134,20 @@ fun ReportScreen(
             ReportPresetRow(
                 preset = state.preset,
                 customRangeLabel = state.customRangeLabel,
+                presets = state.visiblePresets,
                 onSelect = { preset ->
                     // 「自定义」先弹范围选择器，用户确定后才提交（取消则保持原范围）
                     if (preset == ReportPreset.Custom) showCustomRange = true else viewModel.selectPreset(preset)
                 },
+                onCustomize = { showChips = true },
             )
             Box(modifier = Modifier.height(Space.M))
             ReportCategoryFilterRow(
-                categories = state.filterCategories,
+                categories = state.visibleFilterCategories,
                 selectedIds = state.selectedCategoryIds,
                 onSelectAll = viewModel::clearCategories,
                 onToggle = viewModel::toggleCategory,
+                onCustomize = { showChips = true },
             )
             Box(modifier = Modifier.height(Space.L))
 
@@ -174,6 +194,8 @@ fun ReportScreen(
                         points = state.trend,
                         startLabel = state.trendStartLabel,
                         endLabel = state.trendEndLabel,
+                        selectedStartMs = selectedBar?.startMs,
+                        onSelect = { selectedBar = it },
                     )
                     Box(modifier = Modifier.height(Space.L))
                 }
@@ -198,6 +220,47 @@ fun ReportScreen(
                 showCustomRange = false
             },
             onDismiss = { showCustomRange = false },
+        )
+    }
+
+    // 趋势柱的详情弹层。压暗由 AppBottomSheet 的遮罩提供，柱子本身的「凸显」在
+    // TrendSection 里完成（其余柱褪成 Line 色），所以这里不需要额外的全屏遮罩层。
+    selectedBar?.let { bar ->
+        TrendBarSheet(
+            point = bar,
+            granularity = state.granularity,
+            onJump = {
+                selectedBar = null
+                onOpenLedgerDay(DateFormats.toLocalDate(bar.startMs))
+            },
+            onDismiss = { selectedBar = null },
+        )
+    }
+
+    if (showChips) {
+        ReportChipsSheet(
+            presets = ReportPreset.entries.toList(),
+            visiblePresets = state.visiblePresets.toSet(),
+            categories = state.filterCategories,
+            visibleCategoryIds = state.visibleFilterCategories.map { it.id }.toSet(),
+            // 至少留一项：最后一项取消勾选时忽略，否则 chip 行会彻底空掉、再也点不回来
+            onTogglePreset = { preset ->
+                val next = state.visiblePresets.toSet().let {
+                    if (preset in it) it - preset else it + preset
+                }
+                if (next.isNotEmpty()) viewModel.setVisiblePresets(next)
+            },
+            onToggleCategory = { id ->
+                val next = state.visibleFilterCategories.map { it.id }.toSet().let {
+                    if (id in it) it - id else it + id
+                }
+                if (next.isNotEmpty()) viewModel.setVisibleFilterCategories(next)
+            },
+            onReset = {
+                viewModel.setVisiblePresets(emptySet())
+                viewModel.setVisibleFilterCategories(emptySet())
+            },
+            onDismiss = { showChips = false },
         )
     }
 }

@@ -27,8 +27,8 @@
     <string name="settings_book_current">首页账本</string>
 
     <!-- 记账 -->
-    <string name="settings_category_manage">分类管理</string>
-    <string name="settings_quick_action_manage">快捷按钮</string>
+    <string name="settings_category_manage">分类与快捷按钮</string>
+    <string name="settings_category_manage_note">一个快捷按钮就是一个分类：在分类编辑里打开「放进快捷区」，它就会出现在记账快捷键与悬浮面板里。</string>
     <string name="settings_default_direction">默认方向</string>
     <string name="settings_record_notice_toggle">记账后提醒</string>
     <string name="settings_record_notice_note">每记一笔，通知栏提示这是今天的第几笔。通知权限被系统关闭时不会发出。</string>
@@ -134,25 +134,18 @@
     <string name="settings_category_archived">已归档</string>
     <string name="settings_category_restore">恢复</string>
     <string name="settings_category_archive_title">归档分类「%1$s」</string>
-    <string name="settings_category_archive_body">删除后不再出现在记账页，已有记录仍会保留原分类名与色点。</string>
+    <string name="settings_category_archive_body">归档后不再出现在记账页与快捷区，已有记录仍会保留原分类名与色点，随时可以恢复。</string>
     <string name="settings_category_archive_action">归档</string>
+    <string name="settings_category_delete_title">删除分类「%1$s」</string>
+    <string name="settings_category_delete_body">该分类下有 %1$d 条记录，删除后它们会变成「未分类」，金额与备注不受影响。此操作不可撤销。</string>
+    <string name="settings_category_delete_body_empty">该分类下没有记录，可以直接删除。此操作不可撤销。</string>
+    <string name="settings_category_quick_label">放进快捷区</string>
+    <string name="settings_category_quick_note">开启后它本身就是一个快捷按钮，不再区分「按钮」和「所属分类」。</string>
+    <string name="settings_category_quick_badge">快捷</string>
     <string name="settings_color_label">色点</string>
 
-    <!-- 快捷按钮管理页 -->
-    <string name="settings_quick_manage_title">快捷按钮</string>
-    <string name="settings_quick_new">＋ 新建</string>
-    <string name="settings_quick_new_title">新建快捷按钮</string>
-    <string name="settings_quick_edit_title">编辑快捷按钮</string>
-    <string name="settings_quick_label_hint">按钮名称（最多 6 字）</string>
-    <string name="settings_quick_category">所属分类</string>
-    <string name="settings_quick_limit">最多 8 个快捷按钮</string>
-    <string name="settings_quick_failed">快捷按钮操作失败，请重试</string>
-    <string name="settings_quick_empty">还没有快捷按钮</string>
-    <string name="settings_quick_no_category">该方向下还没有分类，请先到「分类管理」新建</string>
-    <string name="settings_quick_delete_title">删除快捷按钮「%1$s」</string>
-    <string name="settings_quick_delete_body">删除后它不再出现在记账页的快捷区，历史记录不受影响。</string>
+    <!-- 快捷按钮管理页：v1.8 起已并入分类管理，这里只留分类侧仍在用的 -->
     <string name="settings_direction_label">方向</string>
-    <string name="settings_uncategorized">未分类</string>
 
     <!-- 拖拽手柄 -->
     <string name="settings_drag_handle">长按拖动排序</string>
